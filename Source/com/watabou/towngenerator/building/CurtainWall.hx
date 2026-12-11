@@ -57,13 +57,18 @@ class CurtainWall {
 		if (entrances.length == 0)
 			throw new Error( "Bad walled area shape!" );
 
+		var landEntrances = entrances.filter( function( v )
+			return !model.patchByVertex( v ).some( function( p:Patch ) return p.withinWater ) );
+		if (landEntrances.length > 0)
+			entrances = landEntrances;
+
 		do {
 			var index = Random.int( 0, entrances.length );
 			var gate = entrances[index];
 			gates.push( gate );
 
 			if (real) {
-				var outerWards = model.patchByVertex( gate ).filter( function( w:Patch ):Bool return !patches.contains( w ) );
+				var outerWards = model.patchByVertex( gate ).filter( function( w:Patch ):Bool return !patches.contains( w ) && !w.withinWater );
 				if (outerWards.length == 1) {
 					// If there is no road leading from the walled patches,
 					// we should make one by splitting an outer ward

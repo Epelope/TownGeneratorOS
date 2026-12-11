@@ -2,6 +2,7 @@ package com.watabou.towngenerator.mapping;
 
 import openfl.display.Shape;
 import openfl.display.CapsStyle;
+import openfl.display.JointStyle;
 import openfl.display.Graphics;
 import openfl.display.Sprite;
 import openfl.geom.Point;
@@ -31,14 +32,28 @@ class CityMap extends Sprite {
 
 		var model = Model.instance;
 
+		var waterLayer = new Shape();
+		drawWater( waterLayer.graphics, model );
+		addChild( waterLayer );
+
 		for (road in model.roads) {
 			var roadView = new Shape();
 			drawRoad( roadView.graphics, road );
 			addChild( roadView );
 		}
 
+		if (model.bridges != null && model.bridges.length > 0) {
+			var bridgeLayer = new Shape();
+			for (bridge in model.bridges)
+				drawBridge( bridgeLayer.graphics, bridge );
+			addChild( bridgeLayer );
+		}
+
 		patches = [];
 		for (patch in model.patches) {
+			if (patch.withinWater)
+				continue;
+
 			var patchView = new PatchView( patch );
 			var patchDrawn = true;
 
@@ -76,6 +91,46 @@ class CityMap extends Sprite {
 
 		if (model.citadel != null)
 			drawWall( walls.graphics, cast( model.citadel.ward, Castle).wall, true );
+	}
+
+	private function drawWater( g:Graphics, model:Model ):Void {
+		if (model.waterbody != null && model.waterbody.length > 0) {
+			brush.noStroke( g );
+			brush.setFill( g, palette.water );
+			for (wp in model.waterbody)
+				g.drawPolygon( wp.shape );
+			g.endFill();
+
+			// Draw shoreline along edges bordering land
+			g.lineStyle( Brush.NORMAL_STROKE * 3, palette.shore, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			for (wp in model.waterbody) {
+				wp.shape.forEdge( function( v0:Point, v1:Point ) {
+					var n = model.getNeighbour( wp, v0 );
+					if (n == null || !n.withinWater) {
+						g.moveToPoint( v0 );
+						g.lineToPoint( v1 );
+					}
+				} );
+			}
+		}
+
+		if (model.river != null && model.river.length >= 2) {
+			g.lineStyle( model.riverWidth + Brush.NORMAL_STROKE * 4, palette.shore, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			g.drawPolyline( model.river );
+
+			g.lineStyle( model.riverWidth, palette.water, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			g.drawPolyline( model.river );
+		}
+	}
+
+	private function drawBridge( g:Graphics, bridge:Bridge ):Void {
+		g.lineStyle( bridge.width + Brush.NORMAL_STROKE * 4, palette.dark, 1, false, null, CapsStyle.SQUARE );
+		g.moveToPoint( bridge.start );
+		g.lineToPoint( bridge.end );
+
+		g.lineStyle( bridge.width, palette.bridge, 1, false, null, CapsStyle.NONE );
+		g.moveToPoint( bridge.start );
+		g.lineToPoint( bridge.end );
 	}
 
 	private function drawRoad( g:Graphics, road:Street ):Void {

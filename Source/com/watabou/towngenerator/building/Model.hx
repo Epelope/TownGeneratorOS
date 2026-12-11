@@ -4,6 +4,7 @@ import Type;
 import openfl.errors.Error;
 import openfl.geom.Point;
 
+import com.watabou.geom.GeomUtils;
 import com.watabou.geom.Polygon;
 import com.watabou.geom.Segment;
 import com.watabou.geom.Voronoi;
@@ -16,6 +17,12 @@ using com.watabou.utils.PointExtender;
 using com.watabou.utils.ArrayExtender;
 
 typedef Street = Polygon;
+
+typedef Bridge = {
+	var start	: Point;
+	var end		: Point;
+	var width	: Float;
+}
 
 class Model {
 
@@ -31,6 +38,8 @@ class Model {
 	private var plazaNeeded		: Bool;
 	private var citadelNeeded	: Bool;
 	private var wallsNeeded		: Bool;
+	private var coastNeeded		: Bool;
+	private var coastAngle		: Float;
 
 	public static var WARDS:Array<Class<Ward>> = [
 		CraftsmenWard, CraftsmenWard, MerchantWard, CraftsmenWard, CraftsmenWard, Cathedral,
@@ -66,6 +75,10 @@ class Model {
 	public var streets	: Array<Street>;
 	public var roads	: Array<Street>;
 
+	public var river		: Array<Point>;
+	public var riverWidth	: Float;
+	public var bridges		: Array<Bridge>;
+
 	public function new( nPatches=-1, seed=-1 ) {
 
 		if (seed > 0) Random.reset( seed );
@@ -74,6 +87,8 @@ class Model {
 		plazaNeeded		= Random.bool();
 		citadelNeeded	= Random.bool();
 		wallsNeeded		= Random.bool();
+		coastNeeded		= Random.bool( 0.5 );
+		coastAngle		= Random.float() * 2 * Math.PI;
 
 		do try {
 			build();
@@ -87,11 +102,16 @@ class Model {
 	private function build():Void {
 		streets = [];
 		roads = [];
+		waterbody = [];
+		river = [];
+		bridges = [];
+		riverWidth = Ward.MAIN_STREET * (2.5 + Random.float() * 1.5);
 
 		buildPatches();
 		optimizeJunctions();
 		buildWalls();
 		buildStreets();
+		buildRiver();
 		createWards();
 		buildGeometry();
 	}
@@ -118,12 +138,43 @@ class Model {
 
 		patches = [];
 		inner = [];
+		waterbody = [];
 
-		var count = 0;
 		for (r in regions) {
 			var patch = Patch.fromRegion( r );
 			patches.push( patch );
+		}
 
+		if (coastNeeded && patches.length > nPatches + 2) {
+			var coastDir = new Point( Math.cos( coastAngle ), Math.sin( coastAngle ) );
+			var coastNormal = new Point( -coastDir.y, coastDir.x );
+			var refIdx = Std.int( Math.min( nPatches, patches.length - 1 ) );
+			var estRadius = patches[refIdx].shape.center.length;
+			var coastOffset = estRadius * (0.45 + Random.float() * 0.45);
+
+			for (i in 1...patches.length) {
+				var p = patches[i];
+				var c = p.shape.center;
+				var proj = c.x * coastDir.x + c.y * coastDir.y;
+				var perp = c.x * coastNormal.x + c.y * coastNormal.y;
+				var wobble = Math.sin( perp * 0.05 + coastAngle ) * (estRadius * 0.12);
+				if (proj + wobble > coastOffset) {
+					p.withinWater = true;
+					waterbody.push( p );
+				}
+			}
+		}
+
+		var landPatches = patches.filter( function( p:Patch ) return !p.withinWater );
+		if (landPatches.length < nPatches + 2) {
+			for (p in waterbody)
+				p.withinWater = false;
+			waterbody = [];
+			landPatches = patches;
+		}
+
+		var count = 0;
+		for (patch in landPatches) {
 			if (count == 0) {
 				center = patch.shape.min( function( p:Point ) return p.length );
 				if (plazaNeeded)
@@ -154,6 +205,7 @@ class Model {
 
 		var radius = border.getRadius();
 		patches = patches.filter( function( p:Patch ) return p.shape.distance( center ) < radius * 3 );
+		waterbody = waterbody.filter( function( p:Patch ) return patches.contains( p ) );
 
 		gates = border.gates;
 
@@ -401,7 +453,9 @@ class Model {
 		// Calculating radius and processing countryside
 		cityRadius = 0;
 		for (patch in patches)
-			if (patch.withinCity)
+			if (patch.withinWater)
+				continue;
+			else if (patch.withinCity)
 				// Radius of the city is the farthest point of all wards from the center
 				for (v in patch.shape)
 					cityRadius = Math.max( cityRadius, v.length );
@@ -411,9 +465,183 @@ class Model {
 					new Ward( this, patch );
 	}
 
-	private function buildGeometry()
-		for (patch in patches)
-			patch.ward.createGeometry();
+	private function buildRiver():Void {
+		var radius = border.getRadius();
+		var extent = radius * 3.1;
+
+		var dir:Point;
+		if (waterbody.length > 0) {
+			dir = new Point( Math.cos( coastAngle ), Math.sin( coastAngle ) );
+		} else {
+			var a = Random.float() * Math.PI * 2;
+			dir = new Point( Math.cos( a ), Math.sin( a ) );
+		}
+		var normal = new Point( -dir.y, dir.x );
+
+		var side = Random.bool() ? 1.0 : -1.0;
+		var midOffset = side * radius * (0.25 + Random.float() * 0.45);
+		var mid = normal.scale( midOffset );
+		var pStart = dir.scale( -extent ).add( normal.scale( midOffset + (Random.float() - 0.5) * radius * 0.8 ) );
+		var pEnd = dir.scale( extent ).add( normal.scale( midOffset + (Random.float() - 0.5) * radius * 0.8 ) );
+
+		var ctrl:Array<Point> = [];
+		var nCtrl = 7;
+		var phase = Random.float() * Math.PI * 2;
+		var amp = radius * (0.12 + Random.float() * 0.12);
+
+		for (i in 0...nCtrl) {
+			var t = i / (nCtrl - 1);
+			var u = 1 - t;
+			var pt = new Point(
+				u * u * pStart.x + 2 * u * t * mid.x + t * t * pEnd.x,
+				u * u * pStart.y + 2 * u * t * mid.y + t * t * pEnd.y
+			);
+			var env = Math.sin( t * Math.PI );
+			var offset = Math.sin( t * Math.PI * 2.5 + phase ) * amp * env;
+			pt = pt.add( normal.scale( offset ) );
+
+			if (plaza != null) {
+				var pc = plaza.shape.center;
+				var d = Point.distance( pt, pc );
+				var minD = riverWidth + 8;
+				if (d < minD && d > 0.001)
+					pt = pc.add( pt.subtract( pc ).norm( minD ) );
+			}
+			if (citadel != null) {
+				var cc = citadel.shape.center;
+				var d = Point.distance( pt, cc );
+				var minD = riverWidth + 10;
+				if (d < minD && d > 0.001)
+					pt = cc.add( pt.subtract( cc ).norm( minD ) );
+			}
+
+			ctrl.push( pt );
+		}
+
+		// Smooth the river polyline using Chaikin's corner-cutting
+		var pts = ctrl;
+		for (iter in 0...3) {
+			var next:Array<Point> = [pts[0]];
+			for (i in 0...pts.length - 1) {
+				var a = pts[i];
+				var b = pts[i + 1];
+				next.push( GeomUtils.interpolate( a, b, 0.25 ) );
+				next.push( GeomUtils.interpolate( a, b, 0.75 ) );
+			}
+			next.push( pts[pts.length - 1] );
+			pts = next;
+		}
+		river = pts;
+
+		// Detect intersections between arteries (streets + roads) and the river
+		bridges = [];
+		for (artery in arteries) {
+			for (i in 0...artery.length - 1) {
+				var a0 = artery[i];
+				var a1 = artery[i + 1];
+				for (j in 0...river.length - 1) {
+					var r0 = river[j];
+					var r1 = river[j + 1];
+					var t = GeomUtils.intersectLines(
+						a0.x, a0.y, a1.x - a0.x, a1.y - a0.y,
+						r0.x, r0.y, r1.x - r0.x, r1.y - r0.y
+					);
+					if (t != null && t.x >= 0 && t.x <= 1 && t.y >= 0 && t.y <= 1) {
+						var pt = new Point(
+							a0.x + (a1.x - a0.x) * t.x,
+							a0.y + (a1.y - a0.y) * t.x
+						);
+
+						// Skip if crossing is inside waterbody
+						var inWater = false;
+						for (wp in waterbody)
+							if (pointInPolygon( pt, wp.shape )) {
+								inWater = true;
+								break;
+							}
+						if (inWater) continue;
+
+						// Deduplicate nearby crossings
+						var dup = false;
+						for (br in bridges) {
+							var midBr = GeomUtils.interpolate( br.start, br.end, 0.5 );
+							if (Point.distance( pt, midBr ) < riverWidth * 1.5) {
+								dup = true;
+								break;
+							}
+						}
+						if (dup) continue;
+
+						var bDir = a1.subtract( a0 );
+						if (bDir.length > 0.001) {
+							bDir.normalize( 1 );
+							var halfLen = riverWidth * 0.75 + 1.5;
+							bridges.push( {
+								start: pt.subtract( bDir.scale( halfLen ) ),
+								end: pt.add( bDir.scale( halfLen ) ),
+								width: Ward.MAIN_STREET + 0.6
+							} );
+						}
+					}
+				}
+			}
+		}
+	}
+
+	private static function pointToSegmentDist( p:Point, a:Point, b:Point ):Float {
+		var dx = b.x - a.x;
+		var dy = b.y - a.y;
+		var lenSq = dx * dx + dy * dy;
+		if (lenSq == 0) return Point.distance( p, a );
+		var t = MathUtils.gate( ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq, 0, 1 );
+		return Point.distance( p, new Point( a.x + t * dx, a.y + t * dy ) );
+	}
+
+	public function distToRiver( p:Point ):Float {
+		if (river == null || river.length < 2)
+			return Math.POSITIVE_INFINITY;
+		var minD = Math.POSITIVE_INFINITY;
+		for (i in 0...river.length - 1) {
+			var d = pointToSegmentDist( p, river[i], river[i + 1] );
+			if (d < minD) minD = d;
+		}
+		return minD;
+	}
+
+	private static function pointInPolygon( p:Point, poly:Polygon ):Bool {
+		var inside = false;
+		var n = poly.length;
+		var j = n - 1;
+		for (i in 0...n) {
+			var pi = poly[i];
+			var pj = poly[j];
+			if (((pi.y > p.y) != (pj.y > p.y)) &&
+				(p.x < (pj.x - pi.x) * (p.y - pi.y) / (pj.y - pi.y) + pi.x)) {
+				inside = !inside;
+			}
+			j = i;
+		}
+		return inside;
+	}
+
+	private function buildGeometry() {
+		var minClearance = riverWidth * 0.5 + 0.8;
+		for (patch in patches) {
+			if (patch.ward != null) {
+				patch.ward.createGeometry();
+				if (river != null && river.length >= 2 && patch.ward.geometry != null) {
+					patch.ward.geometry = patch.ward.geometry.filter( function( poly:Polygon ) {
+						if (distToRiver( poly.center ) <= minClearance)
+							return false;
+						for (v in poly)
+							if (distToRiver( v ) <= minClearance * 0.85)
+								return false;
+						return true;
+					} );
+				}
+			}
+		}
+	}
 
 
 	public function getNeighbour( patch:Patch, v:Point ):Patch {
@@ -430,6 +658,6 @@ class Model {
 	// A ward is "enclosed" if it belongs to the city and
 	// it's surrounded by city wards and water
 	public function isEnclosed( patch:Patch ):Bool {
-		return patch.withinCity && (patch.withinWalls || getNeighbours( patch ).every( function( p:Patch ) return p.withinCity ));
+		return patch.withinCity && (patch.withinWalls || getNeighbours( patch ).every( function( p:Patch ) return p.withinCity || p.withinWater ));
 	}
 }

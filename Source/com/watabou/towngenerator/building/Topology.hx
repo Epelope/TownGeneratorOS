@@ -40,6 +40,8 @@ class Topology {
 		var border = model.border.shape;
 
 		for (p in model.patches) {
+			if (p.withinWater) continue;
+
 			var withinCity = p.withinCity;
 
 			var v1 = p.shape.last();
