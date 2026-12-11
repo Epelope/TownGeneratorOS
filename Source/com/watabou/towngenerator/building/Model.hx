@@ -69,14 +69,18 @@ class Model {
 
 	public var cityRadius	: Float;
 
+	public var name			: String;
+
 	// List of all entrances of a city including castle gates
 	public var gates	: Array<Point>;
+	public var gateNames: Array<String>;
 
 	// Joined list of streets (inside walls) and roads (outside walls)
 	// without diplicating segments
-	public var arteries	: Array<Street>;
-	public var streets	: Array<Street>;
-	public var roads	: Array<Street>;
+	public var arteries		: Array<Street>;
+	public var arteryNames	: Array<String>;
+	public var streets		: Array<Street>;
+	public var roads		: Array<Street>;
 
 	public var river		: Array<Point>;
 	public var riverWidth	: Float;
@@ -119,6 +123,7 @@ class Model {
 		buildRiver();
 		createWards();
 		buildGeometry();
+		generateNames();
 	}
 
 	private function buildPatches():Void {
@@ -738,6 +743,29 @@ class Model {
 				}
 			}
 		}
+	}
+
+	private function generateNames():Void {
+		var gen = new NameGenerator();
+		name = gen.generateCityName();
+
+		for (patch in patches)
+			if (patch.ward != null)
+				patch.ward.name = gen.generateWardName( patch.ward );
+
+		var castleGates = citadel != null ? cast( citadel.ward, Castle ).wall.gates : [];
+		gateNames = [for (gate in gates)
+			gen.generateGateName( gate, center, castleGates.contains( gate ) )
+		];
+
+		arteryNames = [for (_ in arteries)
+			gen.generateStreetName()
+		];
+	}
+
+	public function getGateName( gate:Point ):String {
+		var idx = gates.indexOf( gate );
+		return (idx != -1 && gateNames != null && idx < gateNames.length) ? gateNames[idx] : null;
 	}
 
 

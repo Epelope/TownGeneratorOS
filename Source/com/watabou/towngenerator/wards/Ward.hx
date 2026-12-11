@@ -22,6 +22,7 @@ class Ward {
 
 	public var model : Model;
 	public var patch : Patch;
+	public var name  : String;
 
 	public var geometry	: Array<Polygon>;
 	public var buildings: Array<Building>;
@@ -162,6 +163,13 @@ class Ward {
 	}
 
 	public function getLabel():String return null;
+
+	public function getTooltip():String {
+		var label = getLabel();
+		if (label == null)
+			return name;
+		return name != null ? '$name ($label)' : label;
+	}
 
 	public static function rateLocation(model:Model, patch:Patch ):Float return 0;
 

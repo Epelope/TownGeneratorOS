@@ -30,7 +30,7 @@ class PatchView extends Shape {
 	private function onRollOver( e:MouseEvent )
 		if (patch != lastPatch) {
 			lastPatch = patch;
-			Tooltip.instance.set( patch.ward != null ? patch.ward.getLabel() : (patch.withinWater ? "Sea" : null) );
+			Tooltip.instance.set( patch.ward != null ? patch.ward.getTooltip() : (patch.withinWater ? "Sea" : null) );
 		}
 }
 
