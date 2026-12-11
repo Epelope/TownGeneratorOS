@@ -196,6 +196,9 @@ class Building {
 		var b = new Building( lot, heightTier );
 		if (lot.length < 3) return b;
 
+		var area = Math.abs( lot.square );
+		if (area < 6.0) return b;
+
 		// Longest edge defines primary roof axis
 		var idx = longestEdgeIndex( lot );
 		var v0 = lot[idx];
@@ -205,7 +208,8 @@ class Building {
 		dir.normalize( 1.0 );
 		var perp = dir.rotate90();
 
-		var origin = lot.center;
+		// Anchor ridge through polygon centroid so trapezoids don't get lopsided ridges
+		var origin = lot.centroid;
 		var minU = Math.POSITIVE_INFINITY;
 		var maxU = Math.NEGATIVE_INFINITY;
 		var minV = Math.POSITIVE_INFINITY;
@@ -223,33 +227,35 @@ class Building {
 
 		var lenU = maxU - minU;
 		var widV = maxV - minV;
-		var midV = (minV + maxV) * 0.5;
+		var isHipped = (lot.length == 4 && lot.isConvex() && area >= 22.0 && lot.compactness >= 0.68);
 
-		var inset = lenU > widV * 1.15 ?
-			Math.min( widV * 0.42, lenU * 0.28 ) :
-			lenU * 0.32;
-
-		var uA = minU + inset;
-		var uB = maxU - inset;
-		if (uB <= uA) {
-			var midU = (minU + maxU) * 0.5;
-			uA = midU - lenU * 0.1;
-			uB = midU + lenU * 0.1;
-		}
-
-		var pA = new Point( origin.x + dir.x * uA + perp.x * midV, origin.y + dir.y * uA + perp.y * midV );
-		var pB = new Point( origin.x + dir.x * uB + perp.x * midV, origin.y + dir.y * uB + perp.y * midV );
-
-		var clipped = clipSegment( pA, pB, lot, null, 0.04 );
-		if (clipped != null) {
-			b.ridges.push( clipped );
-
-			// Add hip lines from vertices to the nearest ridge endpoint when building is convex
-			if (lot.isConvex() && lot.length <= 5) {
+		var pA:Point;
+		var pB:Point;
+		if (isHipped) {
+			var inset = Math.min( widV * 0.38, lenU * 0.25 );
+			var uA = minU + inset;
+			var uB = maxU - inset;
+			if (uB <= uA) {
+				uA = -lenU * 0.1;
+				uB = lenU * 0.1;
+			}
+			pA = new Point( origin.x + dir.x * uA, origin.y + dir.y * uA );
+			pB = new Point( origin.x + dir.x * uB, origin.y + dir.y * uB );
+			var clipped = clipSegment( pA, pB, lot, null, 0.0 );
+			if (clipped != null) {
+				b.ridges.push( clipped );
 				for (v in lot) {
 					var target = Point.distance( v, clipped.start ) <= Point.distance( v, clipped.end ) ? clipped.start : clipped.end;
-					b.addClippedHip( v, target );
+					b.hips.push( new Segment( v, target ) );
 				}
+			}
+		} else {
+			// Clean gabled roof: ridge runs cleanly along the centroid axis
+			pA = new Point( origin.x + dir.x * (minU - 0.5), origin.y + dir.y * (minU - 0.5) );
+			pB = new Point( origin.x + dir.x * (maxU + 0.5), origin.y + dir.y * (maxU + 0.5) );
+			var clipped = clipSegment( pA, pB, lot, null, 0.0 );
+			if (clipped != null && clipped.length > 0.6) {
+				b.ridges.push( clipped );
 			}
 		}
 
@@ -257,13 +263,13 @@ class Building {
 	}
 
 	private function addClippedRidge( a:Point, b:Point ) {
-		var seg = clipSegment( a, b, shape, courtyard, 0.03 );
+		var seg = clipSegment( a, b, shape, courtyard, 0.0 );
 		if (seg != null && seg.length > 0.25)
 			ridges.push( seg );
 	}
 
 	private function addClippedHip( a:Point, b:Point ) {
-		var seg = clipSegment( a, b, shape, courtyard, 0.01 );
+		var seg = clipSegment( a, b, shape, courtyard, 0.0 );
 		if (seg != null && seg.length > 0.2)
 			hips.push( seg );
 	}

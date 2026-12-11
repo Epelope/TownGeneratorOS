@@ -349,7 +349,7 @@ class CityMap extends Sprite {
 		g.endFill();
 
 		// 3. Subtle roof hip lines
-		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.6, true, 0.12 );
+		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.65, true, 0.22 );
 		for (b in buildings) {
 			for (hip in b.hips) {
 				g.moveToPoint( hip.start );
@@ -357,8 +357,16 @@ class CityMap extends Sprite {
 			}
 		}
 
-		// 4. Clean roof ridge lines
-		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.85, true, 0.42 );
+		// 4. Clean roof ridge lines with subtle sunlit highlight
+		brush.setStroke( g, palette.paper, Brush.THIN_STROKE * 0.9, true, 0.30 );
+		for (b in buildings) {
+			for (ridge in b.ridges) {
+				g.moveTo( ridge.start.x - 0.14, ridge.start.y - 0.14 );
+				g.lineTo( ridge.end.x - 0.14, ridge.end.y - 0.14 );
+			}
+		}
+
+		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.9, true, 0.55 );
 		for (b in buildings) {
 			for (ridge in b.ridges) {
 				g.moveToPoint( ridge.start );
