@@ -71,6 +71,9 @@ class CityMap extends Sprite {
 		var walls = new Shape();
 		addChild( walls );
 
+		if (model.innerWall != null)
+			drawInnerWall( walls.graphics, model.innerWall );
+
 		if (model.wall != null)
 			drawWall( walls.graphics, model.wall, false );
 
@@ -95,6 +98,33 @@ class CityMap extends Sprite {
 
 		for (t in wall.towers)
 			drawTower( g, t, Brush.THICK_STROKE * (large ? 1.5 : 1) );
+	}
+
+	private function drawInnerWall( g:Graphics, wall:CurtainWall ):Void {
+		var stroke = Brush.THICK_STROKE * 0.65;
+		g.lineStyle( stroke, palette.dark, 0.7 );
+		var len = wall.shape.length;
+		for (i in 0...len) {
+			if (wall.segments[i]) {
+				g.moveToPoint( wall.shape[i] );
+				g.lineToPoint( wall.shape[(i + 1) % len] );
+			}
+		}
+
+		for (gate in wall.gates) {
+			g.lineStyle( Brush.THICK_STROKE * 1.3, palette.dark, 0.75, false, null, CapsStyle.NONE );
+			var dir = wall.shape.next( gate ).subtract( wall.shape.prev( gate ) );
+			dir.normalize( Brush.THICK_STROKE * 1.1 );
+			g.moveToPoint( gate.subtract( dir ) );
+			g.lineToPoint( gate.add( dir ) );
+		}
+
+		for (t in wall.towers) {
+			brush.noStroke( g );
+			g.beginFill( palette.dark, 0.75 );
+			g.drawCircle( t.x, t.y, stroke );
+			g.endFill();
+		}
 	}
 
 	private function drawTower( g:Graphics, p:Point, r:Float ) {

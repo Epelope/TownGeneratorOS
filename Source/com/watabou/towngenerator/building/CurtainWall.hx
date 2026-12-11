@@ -82,7 +82,14 @@ class CurtainWall {
 						);
 
 						var newPatches = [for (half in outer.shape.split( gate, farthest )) new Patch( half )];
+						for (np in newPatches) {
+							np.withinCity = outer.withinCity;
+							np.withinWalls = outer.withinWalls;
+							np.isCore = outer.isCore;
+						}
 						model.patches.replace( outer, newPatches );
+						if (model.inner.contains( outer ))
+							model.inner.replace( outer, newPatches );
 					}
 				}
 			}

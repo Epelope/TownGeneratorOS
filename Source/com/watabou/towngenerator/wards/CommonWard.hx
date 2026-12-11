@@ -21,7 +21,10 @@ class CommonWard extends Ward {
 
 	override public function createGeometry() {
 		var block = getCityBlock();
-		geometry = Ward.createAlleys( block, minSq, gridChaos, sizeChaos, emptyProb );
+		var effMinSq = if (patch.isCore) minSq * 0.65 else if (model.innerWall != null) minSq * 1.15 else minSq;
+		var effEmpty = patch.isCore ? emptyProb * 0.5 : emptyProb;
+		var effAlley = patch.isCore ? Ward.ALLEY * 0.65 : Ward.ALLEY;
+		geometry = Ward.createAlleys( block, effMinSq, gridChaos, sizeChaos, effEmpty, true, effAlley );
 
 		if (!model.isEnclosed( patch ))
 			filterOutskirts();
