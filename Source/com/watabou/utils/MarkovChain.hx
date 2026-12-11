@@ -1,13 +1,17 @@
-package com.watabou.mythology;
+package com.watabou.utils;
 
 using com.watabou.utils.ArrayExtender;
 
 class MarkovChain<T> {
 
-	private var table	: Map<T, FollowUp>;
+	private var keys			: Array<T>;
+	private var values			: Array<FollowUp<T>>;
+	private var startFollowUp	: FollowUp<T>;
 
 	public function new() {
-		table = new Map();
+		keys = [];
+		values = [];
+		startFollowUp = new FollowUp<T>();
 	}
 
 	public function addSample( sample:Array<T> ) {
@@ -21,9 +25,19 @@ class MarkovChain<T> {
 	}
 
 	private function addCase( a:T, b:T ) {
-		var followUp = table[a];
-		if (followUp == null)
-			followUp = table[a] = new FollowUp<T>();
+		if (a == null) {
+			startFollowUp.observe( b );
+			return;
+		}
+		var idx = keys.indexOf( a );
+		var followUp:FollowUp<T>;
+		if (idx == -1) {
+			followUp = new FollowUp<T>();
+			keys.push( a );
+			values.push( followUp );
+		} else {
+			followUp = values[idx];
+		}
 
 		followUp.observe( b );
 	}
@@ -34,16 +48,20 @@ class MarkovChain<T> {
 		var state:T = null;
 		while (true) {
 			state = getNext( state );
-			result.push( state );
-			if (isTerminal( state ))
+			if (state == null || isTerminal( state ))
 				break;
+			result.push( state );
 		}
 
 		return result;
 	}
 
-	public function getNext( a:T ):T
-		return table[a].get();
+	public function getNext( a:T ):T {
+		if (a == null)
+			return startFollowUp.get();
+		var idx = keys.indexOf( a );
+		return idx != -1 ? values[idx].get() : null;
+	}
 
 	public var isTerminal = function( state:T ) { return false; };
 }
