@@ -71,6 +71,20 @@ class CityMap extends Sprite {
 					brush.setColor( g, palette.medium );
 					for (grove in patch.ward.geometry)
 						g.drawPolygon( grove );
+				case UniversityWard:
+					drawBuilding( g, patch.ward.geometry, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.2 );
+				case CemeteryWard:
+					brush.setColor( g, palette.medium );
+					g.drawPolygon( patch.ward.getCityBlock() );
+					brush.setColor( g, palette.light, palette.dark, Brush.THIN_STROKE );
+					for (stone in patch.ward.geometry)
+						g.drawPolygon( stone );
+				case HarborWard:
+					brush.setColor( g, palette.paper, palette.dark, Brush.NORMAL_STROKE * 1.2 );
+					for (dock in patch.ward.geometry)
+						g.drawPolygon( dock );
+				case ArenaWard:
+					drawBuilding( g, patch.ward.geometry, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.5 );
 				default:
 					patchDrawn = false;
 			}

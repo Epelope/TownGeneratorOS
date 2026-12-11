@@ -43,9 +43,9 @@ class Model {
 
 	public static var WARDS:Array<Class<Ward>> = [
 		CraftsmenWard, CraftsmenWard, MerchantWard, CraftsmenWard, CraftsmenWard, Cathedral,
-		CraftsmenWard, CraftsmenWard, CraftsmenWard, CraftsmenWard, CraftsmenWard,
-		CraftsmenWard, CraftsmenWard, CraftsmenWard, AdministrationWard, CraftsmenWard,
-		Slum, CraftsmenWard, Slum, PatriciateWard, Market,
+		CraftsmenWard, UniversityWard, CraftsmenWard, CraftsmenWard, CraftsmenWard,
+		CraftsmenWard, HarborWard, CraftsmenWard, AdministrationWard, CraftsmenWard,
+		Slum, ArenaWard, Slum, PatriciateWard, Market,
 		Slum, CraftsmenWard, CraftsmenWard, CraftsmenWard, Slum,
 		CraftsmenWard, CraftsmenWard, CraftsmenWard, MilitaryWard, Slum,
 		CraftsmenWard, Park, PatriciateWard, Market, MerchantWard];
@@ -470,21 +470,48 @@ class Model {
 			wards[index+1] = tmp;
 		}
 
+		var hasUniversity = false;
+		var hasArena = false;
+		var hasHarbor = false;
+
 		// Assigning inner city wards
 		while (unassigned.length > 0) {
 			var bestPatch:Patch = null;
 
-			var wardClass = wards.length > 0 ? wards.shift() : Slum;
+			var wardClass:Class<Ward> = wards.length > 0 ? wards.shift() : Slum;
+			if ((wardClass == UniversityWard && hasUniversity) ||
+				(wardClass == ArenaWard && hasArena) ||
+				(wardClass == HarborWard && hasHarbor)) {
+				wardClass = CraftsmenWard;
+			}
+
 			var rateFunc = Reflect.field( wardClass, "rateLocation" );
 
 			if (rateFunc == null)
 				do
 					bestPatch = unassigned.random()
 				while (bestPatch.ward != null);
-			else
-				bestPatch = unassigned.min( function( patch:Patch ) {
-					return patch.ward == null ? Reflect.callMethod( wardClass, rateFunc, [this, patch] ) : Math.POSITIVE_INFINITY;
-				} );
+			else {
+				var bestScore = Math.POSITIVE_INFINITY;
+				for (patch in unassigned) {
+					if (patch.ward != null) continue;
+					var score:Float = Reflect.callMethod( wardClass, rateFunc, [this, patch] );
+					if (score < bestScore) {
+						bestScore = score;
+						bestPatch = patch;
+					}
+				}
+				if (bestPatch == null || bestScore == Math.POSITIVE_INFINITY) {
+					wardClass = CraftsmenWard;
+					do
+						bestPatch = unassigned.random()
+					while (bestPatch.ward != null);
+				}
+			}
+
+			if (wardClass == UniversityWard) hasUniversity = true;
+			else if (wardClass == ArenaWard) hasArena = true;
+			else if (wardClass == HarborWard) hasHarbor = true;
 
 			bestPatch.ward = Type.createInstance( wardClass, [this, bestPatch] );
 
@@ -500,6 +527,25 @@ class Model {
 						patch.ward = new GateWard( this, patch );
 					}
 			}
+
+		// Cemetery strictly outside walls (or on outer edge if unwalled)
+		var cemeteryCandidates = patches.filter( function( p:Patch ) {
+			if (p.ward != null || p.withinCity) return false;
+			if (wall != null && p.withinWalls) return false;
+			if (waterbody != null && waterbody.contains( p )) return false;
+			return getNeighbours( p ).some( function( n:Patch ) return n.withinCity );
+		} );
+		if (cemeteryCandidates.length == 0) {
+			cemeteryCandidates = patches.filter( function( p:Patch )
+				return p.ward == null && !p.withinCity && (wall == null || !p.withinWalls) && (waterbody == null || !waterbody.contains( p ))
+			);
+		}
+		if (cemeteryCandidates.length > 0) {
+			var bestCemetery = cemeteryCandidates.min( function( p:Patch )
+				return p.shape.distance( center ) / (p.shape.compactness >= 0.5 ? 1.0 : 0.25)
+			);
+			bestCemetery.ward = new CemeteryWard( this, bestCemetery );
+		}
 
 		// Calculating radius and processing countryside
 		cityRadius = 0;
