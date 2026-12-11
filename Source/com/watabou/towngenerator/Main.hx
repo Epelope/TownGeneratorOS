@@ -28,6 +28,7 @@ class Main extends Game {
 	}
 
 	override public function getScale( w:Int, h:Int ):Float {
-		return Std.int( Capabilities.screenDPI / 24 );
+		var s = Std.int( Capabilities.screenDPI / 48 );
+		return s < 2 ? 2 : (s > 3 ? 3 : s);
 	}
 }

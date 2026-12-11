@@ -28,7 +28,7 @@ class TownScene extends Scene {
 		title = new Sprite();
 		title.mouseEnabled = false;
 		title.mouseChildren = false;
-		title.scaleX = title.scaleY = 0.42;
+		title.scaleX = title.scaleY = 0.85;
 		if (Model.instance.name != null) {
 			var cityName = Model.instance.name.toUpperCase();
 			var fmtMain = new TextFormat( "Georgia, Times New Roman, serif", 16, CityMap.palette.dark, true );
