@@ -25,12 +25,19 @@ class PatchView extends Shape {
 		hotArea.graphics.drawPolygon( patch.shape );
 		// Since 5.1.5 assigning a listener to ROLL_OVER here causes a crash
 		hotArea.addEventListener( MouseEvent.MOUSE_OVER, onRollOver );
+		hotArea.addEventListener( MouseEvent.MOUSE_OUT, onRollOut );
 	}
 
 	private function onRollOver( e:MouseEvent )
 		if (patch != lastPatch) {
 			lastPatch = patch;
 			Tooltip.instance.set( patch.ward != null ? patch.ward.getTooltip() : (patch.withinWater ? "Sea" : null) );
+		}
+
+	private function onRollOut( e:MouseEvent )
+		if (patch == lastPatch) {
+			lastPatch = null;
+			Tooltip.instance.set( null );
 		}
 }
 
