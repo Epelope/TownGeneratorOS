@@ -592,9 +592,11 @@ class Model {
 		var pEnd = dir.scale( extent ).add( normal.scale( midOffset + (Random.float() - 0.5) * radius * 0.8 ) );
 
 		var ctrl:Array<Point> = [];
-		var nCtrl = 7;
-		var phase = Random.float() * Math.PI * 2;
-		var amp = radius * (0.12 + Random.float() * 0.12);
+		var nCtrl = 19;
+		var phase1 = Random.float() * Math.PI * 2;
+		var phase2 = Random.float() * Math.PI * 2;
+		var amp1 = radius * (0.20 + Random.float() * 0.16);
+		var amp2 = radius * (0.07 + Random.float() * 0.06);
 
 		for (i in 0...nCtrl) {
 			var t = i / (nCtrl - 1);
@@ -604,7 +606,8 @@ class Model {
 				u * u * pStart.y + 2 * u * t * mid.y + t * t * pEnd.y
 			);
 			var env = Math.sin( t * Math.PI );
-			var offset = Math.sin( t * Math.PI * 2.5 + phase ) * amp * env;
+			var offset = (Math.sin( t * Math.PI * 5.5 + phase1 ) * amp1 +
+						  Math.sin( t * Math.PI * 11.0 + phase2 ) * amp2) * env;
 			pt = pt.add( normal.scale( offset ) );
 
 			if (plaza != null) {
@@ -680,13 +683,16 @@ class Model {
 						if (dup) continue;
 
 						var bDir = a1.subtract( a0 );
-						if (bDir.length > 0.001) {
+						var rDir = r1.subtract( r0 );
+						if (bDir.length > 0.001 && rDir.length > 0.001) {
 							bDir.normalize( 1 );
-							var halfLen = riverWidth * 0.75 + 1.5;
+							rDir.normalize( 1 );
+							var sinAng = Math.abs( bDir.x * rDir.y - bDir.y * rDir.x );
+							var halfLen = (riverWidth * 0.55) / Math.max( 0.45, sinAng ) + 1.2;
 							bridges.push( {
 								start: pt.subtract( bDir.scale( halfLen ) ),
 								end: pt.add( bDir.scale( halfLen ) ),
-								width: Ward.MAIN_STREET + 0.6
+								width: Ward.MAIN_STREET + 0.5
 							} );
 						}
 					}

@@ -177,13 +177,64 @@ class CityMap extends Sprite {
 	}
 
 	private function drawBridge( g:Graphics, bridge:Bridge ):Void {
-		g.lineStyle( bridge.width + Brush.NORMAL_STROKE * 2, palette.dark, 1, false, null, CapsStyle.NONE );
+		var dir = bridge.end.subtract( bridge.start );
+		var len = dir.length;
+		if (len < 0.001) return;
+		var u = dir.clone();
+		u.normalize( 1 );
+		var n = new Point( -u.y, u.x );
+		var halfW = bridge.width * 0.5;
+		var parapetW = Brush.NORMAL_STROKE * 1.6;
+
+		// 1. Subtle water shadow beneath bridge
+		g.lineStyle( bridge.width + parapetW * 2, palette.dark, 0.18, false, null, CapsStyle.NONE );
+		g.moveTo( bridge.start.x + 0.6, bridge.start.y + 0.6 );
+		g.lineTo( bridge.end.x + 0.6, bridge.end.y + 0.6 );
+
+		// 2. Stone abutments anchoring each end into the riverbanks
+		var abutLen = 1.1;
+		var abutW = halfW + parapetW + 0.55;
+		brush.noStroke( g );
+		brush.setFill( g, palette.dark );
+		for (endPt in [bridge.start, bridge.end]) {
+			var dirSign = endPt == bridge.start ? 1.0 : -1.0;
+			var p0 = endPt.add( u.scale( dirSign * -0.4 ) ).add( n.scale( abutW ) );
+			var p1 = endPt.add( u.scale( dirSign * abutLen ) ).add( n.scale( halfW + parapetW ) );
+			var p2 = endPt.add( u.scale( dirSign * abutLen ) ).subtract( n.scale( halfW + parapetW ) );
+			var p3 = endPt.add( u.scale( dirSign * -0.4 ) ).subtract( n.scale( abutW ) );
+			g.moveToPoint( p0 );
+			g.lineToPoint( p1 );
+			g.lineToPoint( p2 );
+			g.lineToPoint( p3 );
+			g.lineToPoint( p0 );
+		}
+		g.endFill();
+
+		// 3. Stone parapet walls & paved roadway deck
+		g.lineStyle( bridge.width + parapetW * 2, palette.dark, 1, false, null, CapsStyle.NONE );
 		g.moveToPoint( bridge.start );
 		g.lineToPoint( bridge.end );
 
 		g.lineStyle( bridge.width, palette.bridge, 1, false, null, CapsStyle.NONE );
 		g.moveToPoint( bridge.start );
 		g.lineToPoint( bridge.end );
+
+		// 4. Central roadway highlight & subtle stone arch ribs
+		g.lineStyle( bridge.width * 0.55, palette.paper, 0.55, false, null, CapsStyle.NONE );
+		g.moveToPoint( bridge.start );
+		g.lineToPoint( bridge.end );
+
+		var nRibs = Std.int( Math.max( 2, Math.floor( len / 2.2 ) ) );
+		g.lineStyle( Brush.THIN_STROKE * 0.85, palette.dark, 0.45, false, null, CapsStyle.NONE );
+		for (i in 1...nRibs) {
+			var t = i / nRibs;
+			var c = new Point(
+				bridge.start.x + dir.x * t,
+				bridge.start.y + dir.y * t
+			);
+			g.moveToPoint( c.add( n.scale( halfW ) ) );
+			g.lineToPoint( c.subtract( n.scale( halfW ) ) );
+		}
 	}
 
 	private function drawRoad( g:Graphics, road:Street ):Void {
