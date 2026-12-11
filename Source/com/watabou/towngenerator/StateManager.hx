@@ -1,5 +1,7 @@
 package com.watabou.towngenerator;
 
+import com.watabou.coogee.Game;
+import com.watabou.towngenerator.building.Model;
 import com.watabou.utils.Random;
 
 #if html5
@@ -11,19 +13,47 @@ class StateManager {
 
 	private static inline var SIZE = "size";
 	private static inline var SEED = "seed";
+	private static inline var CITADEL = "citadel";
+	private static inline var PLAZA = "plaza";
+	private static inline var WALLS = "walls";
+	private static inline var COAST = "coast";
+	private static inline var RIVER = "river";
+	private static inline var INNER_WALL = "inner_wall";
 
-	public static var size	: Int = 15;
-	public static var seed	: Int = -1;
+	public static var size		: Int = 15;
+	public static var seed		: Int = -1;
+	public static var citadel	: Null<Bool> = null;
+	public static var plaza		: Null<Bool> = null;
+	public static var walls		: Null<Bool> = null;
+	public static var coast		: Null<Bool> = null;
+	public static var river		: Null<Bool> = null;
+	public static var innerWall	: Null<Bool> = null;
+
+	private static function parseBoolParam( params:Dynamic, key:String ):Null<Bool> {
+		#if html5
+		var v = params.get( key );
+		if (v == "1" || v == "true") return true;
+		if (v == "0" || v == "false") return false;
+		#end
+		return null;
+	}
 
 	public static function pullParams() {
 		#if html5
 		var params = new URLSearchParams( Browser.location.search );
 		if (params != null) {
 			var size1 = Std.parseInt( params.get( SIZE ) );
-			if (size1 != null)size = (size1 >= 6 ? (size1 <= 40 ? size1: 40) : 6);
+			if (size1 != null) size = (size1 >= 6 ? (size1 <= 40 ? size1 : 40) : 6);
 
 			var seed1 = Std.parseInt( params.get( SEED ) );
 			if (seed1 != null) seed = (seed1 > 0 ? seed1 : -1);
+
+			citadel = parseBoolParam( params, CITADEL );
+			plaza = parseBoolParam( params, PLAZA );
+			walls = parseBoolParam( params, WALLS );
+			coast = parseBoolParam( params, COAST );
+			river = parseBoolParam( params, RIVER );
+			innerWall = parseBoolParam( params, INNER_WALL );
 		}
 		#end
 	}
@@ -35,13 +65,26 @@ class StateManager {
 		}
 
 		#if html5
+		var parts = ['?$SIZE=$size', '$SEED=$seed'];
+		if (citadel != null) parts.push( '$CITADEL=' + (citadel ? "1" : "0") );
+		if (plaza != null) parts.push( '$PLAZA=' + (plaza ? "1" : "0") );
+		if (walls != null) parts.push( '$WALLS=' + (walls ? "1" : "0") );
+		if (coast != null) parts.push( '$COAST=' + (coast ? "1" : "0") );
+		if (river != null) parts.push( '$RIVER=' + (river ? "1" : "0") );
+		if (innerWall != null) parts.push( '$INNER_WALL=' + (innerWall ? "1" : "0") );
+
 		var loc = Browser.location;
 		var search1 = loc.search;
-		var search2 = '?$SIZE=$size&$SEED=$seed';
-		// The next line is not entirely correct, it doesn't take into account hashes
+		var search2 = parts.join( "&" );
 		var url = search1 != "" ? loc.href.split( search1 ).join( search2 ) : loc.href + search2;
 		Browser.window.history.replaceState( {size: size, seed: seed}, getStateName(), url );
 		#end
+	}
+
+	public static function regenerate():Void {
+		pushParams();
+		new Model( size, seed, citadel, plaza, walls, coast, river, innerWall );
+		Game.switchScene( TownScene );
 	}
 
 	private static function getStateName():String {
@@ -49,12 +92,12 @@ class StateManager {
 			"Small Town"
 		else if (size >= 10 && size < 15)
 			"Large Town"
-		else if (size >= 15 && size <24)
+		else if (size >= 15 && size < 24)
 			"Small City"
 		else if (size >= 24 && size < 40)
 			"Large City"
 		else if (size >= 40)
-			"Metropilis"
+			"Metropolis"
 		else
 			"Unknown state";
 	}

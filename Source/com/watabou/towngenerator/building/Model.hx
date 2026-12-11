@@ -35,10 +35,12 @@ class Model {
 	// Metropolis	40
 	private var nPatches	: Int;
 
-	private var plazaNeeded		: Bool;
-	private var citadelNeeded	: Bool;
-	private var wallsNeeded		: Bool;
-	private var coastNeeded		: Bool;
+	public var plazaNeeded		: Bool;
+	public var citadelNeeded	: Bool;
+	public var wallsNeeded		: Bool;
+	public var coastNeeded		: Bool;
+	public var riverNeeded		: Bool;
+	public var innerWallNeeded	: Bool;
 	private var coastAngle		: Float;
 
 	public static var WARDS:Array<Class<Ward>> = [
@@ -86,15 +88,17 @@ class Model {
 	public var riverWidth	: Float;
 	public var bridges		: Array<Bridge>;
 
-	public function new( nPatches=-1, seed=-1 ) {
+	public function new( nPatches=-1, seed=-1, ?citadelOpt:Null<Bool>, ?plazaOpt:Null<Bool>, ?wallsOpt:Null<Bool>, ?coastOpt:Null<Bool>, ?riverOpt:Null<Bool>, ?innerWallOpt:Null<Bool> ) {
 
 		if (seed > 0) Random.reset( seed );
 		this.nPatches = nPatches != -1 ? nPatches : 15;
 
-		plazaNeeded		= Random.bool();
-		citadelNeeded	= Random.bool();
-		wallsNeeded		= Random.bool();
-		coastNeeded		= Random.bool( 0.5 );
+		plazaNeeded		= plazaOpt != null ? plazaOpt : Random.bool();
+		citadelNeeded	= citadelOpt != null ? citadelOpt : Random.bool();
+		wallsNeeded		= wallsOpt != null ? wallsOpt : Random.bool();
+		coastNeeded		= coastOpt != null ? coastOpt : Random.bool( 0.5 );
+		riverNeeded		= riverOpt != null ? riverOpt : true;
+		innerWallNeeded	= innerWallOpt != null ? innerWallOpt : (this.nPatches >= 15);
 		coastAngle		= Random.float() * 2 * Math.PI;
 
 		do try {
@@ -120,7 +124,8 @@ class Model {
 		optimizeJunctions();
 		buildWalls();
 		buildStreets();
-		buildRiver();
+		if (riverNeeded)
+			buildRiver();
 		createWards();
 		buildGeometry();
 		generateNames();
@@ -207,7 +212,7 @@ class Model {
 	private function buildWalls():Void {
 		var reserved = citadel != null ? citadel.shape.copy() : [];
 
-		if (nPatches >= 15) {
+		if (innerWallNeeded && nPatches >= 15) {
 			var coreCount = Math.round( nPatches * (0.35 + Random.float() * 0.15) );
 			if (coreCount < 3) coreCount = 3;
 			corePatches = inner.slice( 0, coreCount );
