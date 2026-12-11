@@ -22,17 +22,17 @@ class Brush {
 		this.palette = palette;
 	}
 
-	public function setFill( g:Graphics, color:Int ) {
+	public function setFill( g:Graphics, color:Int, alpha:Float=1.0 ) {
 		fillColor = color;
-		g.beginFill( color );
+		g.beginFill( color, alpha );
 	}
 
-	public function setStroke( g:Graphics, color:Int, stroke=NORMAL_STROKE, miter=true ) {
+	public function setStroke( g:Graphics, color:Int, stroke=NORMAL_STROKE, miter=true, alpha:Float=1.0 ) {
 		if (stroke == 0)
 			noStroke( g );
 		else {
 			strokeColor = color;
-			g.lineStyle( stroke, color == -1 ? fillColor : color, 1, false, null, null, miter ? JointStyle.MITER : null );
+			g.lineStyle( stroke, color == -1 ? fillColor : color, alpha, false, null, null, miter ? JointStyle.MITER : null );
 		}
 	}
 
@@ -40,8 +40,13 @@ class Brush {
 		g.lineStyle( 0, 0, 0 );
 	}
 
-	public function setColor( g:Graphics, fill:Int, line=-1, stroke=NORMAL_STROKE, miter=true ) {
-		setFill( g, fill );
-		setStroke( g, line, stroke, miter );
+	public function setShadow( g:Graphics, alpha:Float=0.22 ) {
+		noStroke( g );
+		g.beginFill( 0x000000, alpha );
+	}
+
+	public function setColor( g:Graphics, fill:Int, line=-1, stroke=NORMAL_STROKE, miter=true, alpha:Float=1.0 ) {
+		setFill( g, fill, alpha );
+		setStroke( g, line, stroke, miter, alpha );
 	}
 }

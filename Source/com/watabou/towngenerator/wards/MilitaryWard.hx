@@ -13,6 +13,7 @@ class MilitaryWard extends Ward {
 			Math.sqrt( block.square ) * (1 + Random.float()),
 			0.1 + Random.float() * 0.3,	0.3,			// regular
 			0.25 );										// squares
+		buildBuildings( 0.25, 0.25, 0.25 );
 	}
 
 	public static function rateLocation( model:Model, patch:Patch ):Float

@@ -6,6 +6,7 @@ import com.watabou.geom.GeomUtils;
 import com.watabou.geom.Polygon;
 import com.watabou.utils.Random;
 
+import com.watabou.towngenerator.building.Building;
 import com.watabou.towngenerator.building.Cutter;
 import com.watabou.towngenerator.building.Patch;
 import com.watabou.towngenerator.building.Model;
@@ -23,14 +24,54 @@ class Ward {
 	public var patch : Patch;
 
 	public var geometry	: Array<Polygon>;
+	public var buildings: Array<Building>;
 
 	public function new( model:Model, patch:Patch ) {
 		this.model = model;
 		this.patch = patch;
+		this.buildings = [];
 	}
 
 	public function createGeometry() {
 		geometry = [];
+		buildings = [];
+	}
+
+	private function computeHeightTier( poly:Polygon ):Int {
+		var plazaCenter = model.plaza != null ? model.plaza.shape.center : model.center;
+		var dist = Point.distance( poly.center, plazaCenter );
+		var prox = model.cityRadius > 0 ? Math.max( 0.0, 1.0 - dist / model.cityRadius ) : 0.5;
+		var area = Math.abs( poly.square );
+
+		var score = prox * 1.2 + (area > 45 ? 0.35 : (area < 15 ? -0.35 : 0.0));
+
+		if (Std.is( this, PatriciateWard ) || Std.is( this, AdministrationWard )) {
+			score += 1.5;
+		} else if (Std.is( this, MerchantWard ) || Std.is( this, MilitaryWard )) {
+			score += 1.0;
+		} else if (Std.is( this, CraftsmenWard ) || Std.is( this, GateWard )) {
+			score += 0.45;
+		} else if (Std.is( this, Slum ) || Std.is( this, Farm )) {
+			score -= 0.3;
+		}
+
+		score += (Random.float() - 0.5) * 0.6;
+
+		if (score >= 1.9) return 3;
+		if (score >= 0.9) return 2;
+		return 1;
+	}
+
+	private function buildBuildings( courtyardProb:Float=0.0, uProb:Float=0.0, lProb:Float=0.0 ) {
+		buildings = [];
+		var updatedGeometry:Array<Polygon> = [];
+		for (lot in geometry) {
+			var tier = computeHeightTier( lot );
+			var b = Building.fromLot( lot, tier, courtyardProb, uProb, lProb );
+			buildings.push( b );
+			updatedGeometry.push( b.shape );
+		}
+		geometry = updatedGeometry;
 	}
 
 	public function getCityBlock():Polygon {

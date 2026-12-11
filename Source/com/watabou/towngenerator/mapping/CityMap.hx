@@ -48,10 +48,12 @@ class CityMap extends Sprite {
 					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, Brush.NORMAL_STROKE * 2 );
 				case Cathedral:
 					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, Brush.NORMAL_STROKE );
-				case Market, CraftsmenWard, MerchantWard, GateWard, Slum, AdministrationWard, MilitaryWard, PatriciateWard, Farm:
+				case Market:
 					brush.setColor( g, palette.light, palette.dark );
 					for (building in patch.ward.geometry)
 						g.drawPolygon( building );
+				case CraftsmenWard, MerchantWard, GateWard, Slum, AdministrationWard, MilitaryWard, PatriciateWard, Farm:
+					drawWardBuildings( g, patch.ward );
 				case Park:
 					brush.setColor( g, palette.medium );
 					for (grove in patch.ward.geometry)
@@ -123,6 +125,61 @@ class CityMap extends Sprite {
 		brush.setFill( g, fill );
 		for (block in blocks) {
 			g.drawPolygon( block );
+		}
+	}
+
+	private function drawOffsetPolygon( g:Graphics, p:Polygon, off:Point ):Void {
+		var last = p.length - 1;
+		g.moveTo( p[last].x + off.x, p[last].y + off.y );
+		for (v in p) {
+			g.lineTo( v.x + off.x, v.y + off.y );
+		}
+	}
+
+	private function drawWardBuildings( g:Graphics, ward:Ward ):Void {
+		var buildings = ward.buildings;
+		if (buildings == null || buildings.length == 0) {
+			brush.setColor( g, palette.light, palette.dark );
+			for (building in ward.geometry)
+				g.drawPolygon( building );
+			return;
+		}
+
+		// 1. Subtle drop shadows offset by heightTier beneath buildings
+		brush.setShadow( g, 0.22 );
+		for (b in buildings) {
+			var off = new Point( 0.35 * b.heightTier, 0.35 * b.heightTier );
+			drawOffsetPolygon( g, b.shape, off );
+			if (b.courtyard != null)
+				drawOffsetPolygon( g, b.courtyard, off );
+		}
+		g.endFill();
+
+		// 2. Building footprints (including hollow courtyards)
+		brush.setColor( g, palette.light, palette.dark );
+		for (b in buildings) {
+			g.drawPolygon( b.shape );
+			if (b.courtyard != null)
+				g.drawPolygon( b.courtyard );
+		}
+		g.endFill();
+
+		// 3. Roof hip lines
+		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.85, true, 0.35 );
+		for (b in buildings) {
+			for (hip in b.hips) {
+				g.moveToPoint( hip.start );
+				g.lineToPoint( hip.end );
+			}
+		}
+
+		// 4. Roof ridge lines in darker/accented stroke
+		brush.setStroke( g, palette.dark, Brush.NORMAL_STROKE * 0.95, true, 0.72 );
+		for (b in buildings) {
+			for (ridge in b.ridges) {
+				g.moveToPoint( ridge.start );
+				g.lineToPoint( ridge.end );
+			}
 		}
 	}
 }
