@@ -139,14 +139,11 @@ class CityMap extends Sprite {
 	}
 
 	private function drawWater( g:Graphics, model:Model ):Void {
-		if (model.waterbody != null && model.waterbody.length > 0) {
-			brush.noStroke( g );
-			brush.setFill( g, palette.water );
-			for (wp in model.waterbody)
-				g.drawPolygon( wp.shape );
-			g.endFill();
+		var hasSea = model.waterbody != null && model.waterbody.length > 0;
+		var hasRiver = model.river != null && model.river.length >= 2;
 
-			// Draw shoreline along edges bordering land
+		// 1. Draw all shorelines & riverbanks first so the river merges seamlessly into the sea
+		if (hasSea) {
 			g.lineStyle( Brush.NORMAL_STROKE * 3, palette.shore, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
 			for (wp in model.waterbody) {
 				wp.shape.forEdge( function( v0:Point, v1:Point ) {
@@ -159,10 +156,21 @@ class CityMap extends Sprite {
 			}
 		}
 
-		if (model.river != null && model.river.length >= 2) {
+		if (hasRiver) {
 			g.lineStyle( model.riverWidth + Brush.NORMAL_STROKE * 4, palette.shore, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
 			g.drawPolyline( model.river );
+		}
 
+		// 2. Fill all water bodies and river channel on top of the bank strokes
+		if (hasSea) {
+			brush.noStroke( g );
+			brush.setFill( g, palette.water );
+			for (wp in model.waterbody)
+				g.drawPolygon( wp.shape );
+			g.endFill();
+		}
+
+		if (hasRiver) {
 			g.lineStyle( model.riverWidth, palette.water, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
 			g.drawPolyline( model.river );
 		}
