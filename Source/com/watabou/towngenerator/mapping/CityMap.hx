@@ -5,10 +5,14 @@ import openfl.display.CapsStyle;
 import openfl.display.JointStyle;
 import openfl.display.Graphics;
 import openfl.display.Sprite;
+import openfl.filters.GlowFilter;
 import openfl.geom.Point;
 import openfl.geom.Rectangle;
+import openfl.text.TextField;
+import openfl.text.TextFieldAutoSize;
+import openfl.text.TextFormat;
+import openfl.text.TextFormatAlign;
 
-import com.watabou.coogee.BitmapText;
 import com.watabou.geom.Polygon;
 
 import com.watabou.towngenerator.wards.*;
@@ -43,15 +47,15 @@ class CityMap extends Sprite {
 
 		var model = Model.instance;
 
-		var waterLayer = new Shape();
-		drawWater( waterLayer.graphics, model );
-		addChild( waterLayer );
-
 		for (road in model.roads) {
 			var roadView = new Shape();
 			drawRoad( roadView.graphics, road );
 			addChild( roadView );
 		}
+
+		var waterLayer = new Shape();
+		drawWater( waterLayer.graphics, model );
+		addChild( waterLayer );
 
 		if (model.bridges != null && model.bridges.length > 0) {
 			var bridgeLayer = new Shape();
@@ -87,13 +91,18 @@ class CityMap extends Sprite {
 				case UniversityWard:
 					drawBuilding( g, patch.ward.geometry, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.2 );
 				case CemeteryWard:
-					brush.setColor( g, palette.medium );
-					g.drawPolygon( patch.ward.getCityBlock() );
+					var cem:CemeteryWard = cast patch.ward;
+					if (cem.enclosure != null) {
+						brush.setFill( g, palette.medium, 0.28 );
+						brush.setStroke( g, palette.dark, Brush.THIN_STROKE, true, 0.6 );
+						g.drawPolygon( cem.enclosure );
+						g.endFill();
+					}
 					brush.setColor( g, palette.light, palette.dark, Brush.THIN_STROKE );
 					for (stone in patch.ward.geometry)
 						g.drawPolygon( stone );
 				case HarborWard:
-					brush.setColor( g, palette.paper, palette.dark, Brush.NORMAL_STROKE * 1.2 );
+					brush.setColor( g, palette.light, palette.dark, Brush.NORMAL_STROKE * 1.1 );
 					for (dock in patch.ward.geometry)
 						g.drawPolygon( dock );
 				case ArenaWard:
@@ -160,7 +169,7 @@ class CityMap extends Sprite {
 	}
 
 	private function drawBridge( g:Graphics, bridge:Bridge ):Void {
-		g.lineStyle( bridge.width + Brush.NORMAL_STROKE * 4, palette.dark, 1, false, null, CapsStyle.SQUARE );
+		g.lineStyle( bridge.width + Brush.NORMAL_STROKE * 2, palette.dark, 1, false, null, CapsStyle.NONE );
 		g.moveToPoint( bridge.start );
 		g.lineToPoint( bridge.end );
 
@@ -262,9 +271,9 @@ class CityMap extends Sprite {
 		}
 
 		// 1. Subtle drop shadows offset by heightTier beneath buildings
-		brush.setShadow( g, 0.22 );
+		brush.setShadow( g, 0.14 );
 		for (b in buildings) {
-			var off = new Point( 0.35 * b.heightTier, 0.35 * b.heightTier );
+			var off = new Point( 0.25 * b.heightTier, 0.25 * b.heightTier );
 			drawOffsetPolygon( g, b.shape, off );
 			if (b.courtyard != null)
 				drawOffsetPolygon( g, b.courtyard, off );
@@ -280,8 +289,8 @@ class CityMap extends Sprite {
 		}
 		g.endFill();
 
-		// 3. Roof hip lines
-		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.85, true, 0.35 );
+		// 3. Subtle roof hip lines
+		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.6, true, 0.12 );
 		for (b in buildings) {
 			for (hip in b.hips) {
 				g.moveToPoint( hip.start );
@@ -289,8 +298,8 @@ class CityMap extends Sprite {
 			}
 		}
 
-		// 4. Roof ridge lines in darker/accented stroke
-		brush.setStroke( g, palette.dark, Brush.NORMAL_STROKE * 0.95, true, 0.72 );
+		// 4. Clean roof ridge lines
+		brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.85, true, 0.42 );
 		for (b in buildings) {
 			for (ridge in b.ridges) {
 				g.moveToPoint( ridge.start );
@@ -300,19 +309,10 @@ class CityMap extends Sprite {
 	}
 
 	private function buildLabels( model:Model ):Void {
-		if (Main.uiFont == null)
-			return;
-
 		var placedBounds:Array<Rectangle> = [];
-		var baseScale = Math.max( 0.35, model.cityRadius / 180 );
+		var baseScale = Math.max( 0.45, model.cityRadius / 150 );
 
-		// 1. City title at top center
-		if (model.name != null) {
-			var titlePos = new Point( model.center.x, model.center.y - model.cityRadius * 1.15 );
-			tryPlaceLabel( model.name, titlePos.x, titlePos.y, baseScale * 1.5, placedBounds, false );
-		}
-
-		// 2. Prioritized district/ward names
+		// 1. Prioritized district/ward names (city title is rendered in TownScene HUD)
 		var wardsToLabel = model.patches.filter( function( p )
 			return p.withinCity && p.ward != null && p.ward.name != null );
 		wardsToLabel.sort( function( a, b )
@@ -320,7 +320,7 @@ class CityMap extends Sprite {
 
 		for (patch in wardsToLabel) {
 			var c = patch.shape.center;
-			tryPlaceLabel( patch.ward.name, c.x, c.y, baseScale * 0.8, placedBounds, true );
+			tryPlaceLabel( patch.ward.name, c.x, c.y, baseScale * 0.18, 18, false, true, placedBounds, true );
 		}
 
 		// 3. Outer gate names
@@ -332,7 +332,7 @@ class CityMap extends Sprite {
 				if (dir.length > 0)
 					dir.normalize( 8 * baseScale + 4 );
 				var pos = gate.add( dir );
-				tryPlaceLabel( gateName, pos.x, pos.y, baseScale * 0.85, placedBounds, true );
+				tryPlaceLabel( gateName, pos.x, pos.y, baseScale * 0.17, 16, false, false, placedBounds, true );
 			}
 		}
 	}
@@ -355,28 +355,45 @@ class CityMap extends Sprite {
 		};
 	}
 
-	private function tryPlaceLabel( text:String, cx:Float, cy:Float, scale:Float, placed:Array<Rectangle>, allowNudge:Bool ):Bool {
-		var txt = new BitmapText( Main.uiFont, text );
-		var padX = 2;
-		var padY = 1;
-		var w = txt.width + padX * 2;
-		var h = txt.height + padY * 2;
-
+	private function tryPlaceLabel( text:String, cx:Float, cy:Float, scale:Float, fontSize:Int, bold:Bool, italic:Bool, placed:Array<Rectangle>, allowNudge:Bool ):Bool {
 		var label = new Sprite();
-		label.graphics.beginFill( palette.dark, 0.85 );
-		label.graphics.drawRect( -w / 2, -h / 2, w, h );
-		label.graphics.endFill();
+		var fmtMain = new TextFormat( "Georgia, Times New Roman, serif", fontSize, palette.dark, bold, italic, null, null, null, TextFormatAlign.CENTER );
+		var fmtHalo = new TextFormat( "Georgia, Times New Roman, serif", fontSize, palette.paper, bold, italic, null, null, null, TextFormatAlign.CENTER );
 
-		txt.x = -txt.width / 2;
-		txt.y = -txt.height / 2;
-		label.addChild( txt );
+		var tf = new TextField();
+		tf.autoSize = TextFieldAutoSize.LEFT;
+		tf.selectable = false;
+		tf.mouseEnabled = false;
+		tf.defaultTextFormat = fmtMain;
+		tf.text = text;
+
+		var w = tf.textWidth + 4;
+		var h = tf.textHeight + 4;
+
+		// 4-way paper halo so labels stay crisp over dark walls and roofs on HTML5 Canvas
+		var haloOffsets = [[-1.2, 0.0], [1.2, 0.0], [0.0, -1.2], [0.0, 1.2]];
+		for (ho in haloOffsets) {
+			var htf = new TextField();
+			htf.autoSize = TextFieldAutoSize.LEFT;
+			htf.selectable = false;
+			htf.mouseEnabled = false;
+			htf.defaultTextFormat = fmtHalo;
+			htf.text = text;
+			htf.x = -w / 2 + ho[0];
+			htf.y = -h / 2 + ho[1];
+			label.addChild( htf );
+		}
+
+		tf.x = -w / 2;
+		tf.y = -h / 2;
+		label.addChild( tf );
 		label.scaleX = label.scaleY = scale;
 
 		var worldW = w * scale;
 		var worldH = h * scale;
-		var margin = 1.5;
+		var margin = 2.0;
 
-		var offsets = allowNudge ? [0.0, -worldH * 0.9, worldH * 0.9] : [0.0];
+		var offsets = allowNudge ? [0.0, -worldH * 1.1, worldH * 1.1] : [0.0];
 		for (dy in offsets) {
 			var rect = new Rectangle(
 				cx - worldW / 2 - margin,

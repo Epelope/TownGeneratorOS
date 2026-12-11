@@ -726,20 +726,38 @@ class Model {
 		return inside;
 	}
 
+	private function polyClearsRiver( poly:Polygon, minClearance:Float ):Bool {
+		if (distToRiver( poly.center ) <= minClearance)
+			return false;
+		var n = poly.length;
+		for (i in 0...n) {
+			var a = poly[i];
+			var b = poly[(i + 1) % n];
+			if (distToRiver( a ) <= minClearance * 0.85)
+				return false;
+			// Sample edge midpoint and quarter-points so long buildings cannot bridge across the river
+			if (distToRiver( new Point( (a.x + b.x) * 0.5, (a.y + b.y) * 0.5 ) ) <= minClearance * 0.85)
+				return false;
+		}
+		return true;
+	}
+
 	private function buildGeometry() {
-		var minClearance = riverWidth * 0.5 + 0.8;
+		var minClearance = riverWidth * 0.55 + 0.8;
 		for (patch in patches) {
 			if (patch.ward != null) {
 				patch.ward.createGeometry();
-				if (river != null && river.length >= 2 && patch.ward.geometry != null) {
-					patch.ward.geometry = patch.ward.geometry.filter( function( poly:Polygon ) {
-						if (distToRiver( poly.center ) <= minClearance)
-							return false;
-						for (v in poly)
-							if (distToRiver( v ) <= minClearance * 0.85)
-								return false;
-						return true;
-					} );
+				if (river != null && river.length >= 2) {
+					if (patch.ward.geometry != null) {
+						patch.ward.geometry = patch.ward.geometry.filter( function( poly:Polygon )
+							return polyClearsRiver( poly, minClearance )
+						);
+					}
+					if (patch.ward.buildings != null) {
+						patch.ward.buildings = patch.ward.buildings.filter( function( b:Building )
+							return polyClearsRiver( b.shape, minClearance )
+						);
+					}
 				}
 			}
 		}

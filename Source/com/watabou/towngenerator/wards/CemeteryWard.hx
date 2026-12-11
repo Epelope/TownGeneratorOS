@@ -8,7 +8,11 @@ import com.watabou.utils.Random;
 import com.watabou.towngenerator.building.Model;
 import com.watabou.towngenerator.building.Patch;
 
+using com.watabou.utils.PointExtender;
+
 class CemeteryWard extends Ward {
+
+	public var enclosure : Polygon;
 
 	private static function pointInPoly( poly:Polygon, p:Point ):Bool {
 		var inside = false;
@@ -26,9 +30,9 @@ class CemeteryWard extends Ward {
 		return inside;
 	}
 
-	private static function rectFits( block:Polygon, rect:Polygon ):Bool {
+	private static function rectFits( poly:Polygon, rect:Polygon ):Bool {
 		for (v in rect)
-			if (!pointInPoly( block, v ))
+			if (!pointInPoly( poly, v ))
 				return false;
 		return true;
 	}
@@ -37,32 +41,66 @@ class CemeteryWard extends Ward {
 		var block = getCityBlock();
 		geometry = [];
 
-		// Align rows with the longest edge of the block
+		// Anchor the cemetery plot near the edge of the patch closest to the city center
+		// so outer Voronoi triangles do not turn into giant gray wedges.
 		var v0:Point = block[0];
 		var v1:Point = block[1 % block.length];
-		var maxLen = -1.0;
+		var bestEdgeDist = Math.POSITIVE_INFINITY;
 		block.forEdge( function( p0:Point, p1:Point ) {
-			var len = Point.distance( p0, p1 );
-			if (len > maxLen) {
-				maxLen = len;
+			var mid = new Point( (p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5 );
+			var d = Point.distance( mid, model.center );
+			if (d < bestEdgeDist) {
+				bestEdgeDist = d;
 				v0 = p0;
 				v1 = p1;
 			}
 		} );
 
+		var edgeMid = new Point( (v0.x + v1.x) * 0.5, (v0.y + v1.y) * 0.5 );
 		var angle = Math.atan2( v1.y - v0.y, v1.x - v0.x );
+		var nx = -Math.sin( angle );
+		var ny = Math.cos( angle );
+		var blockCenter = block.centroid;
+		if ((blockCenter.x - edgeMid.x) * nx + (blockCenter.y - edgeMid.y) * ny < 0) {
+			nx = -nx;
+			ny = -ny;
+		}
+
+		// Try compact enclosure sizes anchored just inside the closest edge
+		var plotW = Math.min( 11.0, Point.distance( v0, v1 ) * 0.7 );
+		var plotH = 7.5;
+		enclosure = null;
+		for (scale in [1.0, 0.75, 0.55]) {
+			var w = Math.max( 4.5, plotW * scale );
+			var h = Math.max( 4.0, plotH * scale );
+			var candidate = Polygon.rect( w, h );
+			candidate.rotate( angle );
+			var cx = edgeMid.x + nx * (h * 0.5 + 1.2);
+			var cy = edgeMid.y + ny * (h * 0.5 + 1.2);
+			candidate.offset( new Point( cx, cy ) );
+			if (rectFits( block, candidate )) {
+				enclosure = candidate;
+				break;
+			}
+		}
+
+		if (enclosure == null) {
+			enclosure = Polygon.rect( 4.5, 3.8 );
+			enclosure.rotate( angle );
+			enclosure.offset( blockCenter );
+		}
+
+		var plotCenter = enclosure.centroid;
 		var cosA = Math.cos( -angle );
 		var sinA = Math.sin( -angle );
-		var center = block.centroid;
 
-		// Compute bounding box in local rotated space
 		var minX = Math.POSITIVE_INFINITY;
 		var maxX = Math.NEGATIVE_INFINITY;
 		var minY = Math.POSITIVE_INFINITY;
 		var maxY = Math.NEGATIVE_INFINITY;
-		for (v in block) {
-			var dx = v.x - center.x;
-			var dy = v.y - center.y;
+		for (v in enclosure) {
+			var dx = v.x - plotCenter.x;
+			var dy = v.y - plotCenter.y;
 			var lx = dx * cosA - dy * sinA;
 			var ly = dy * cosA + dx * sinA;
 			if (lx < minX) minX = lx;
@@ -71,61 +109,40 @@ class CemeteryWard extends Ward {
 			if (ly > maxY) maxY = ly;
 		}
 
-		// Place 1-2 small mausoleums / crypts
-		var mausoleums:Array<Point> = [];
-		var nMausoleums = Random.bool( 0.5 ) ? 2 : 1;
-		for (i in 0...nMausoleums) {
-			var mw = 2.0 + Random.float() * 1.0;
-			var mh = 1.5 + Random.float() * 0.8;
-			var crypt = Polygon.rect( mw, mh );
-			crypt.rotate( angle );
-			var offsetLocalX = (i == 0 ? 0.0 : (Random.bool() ? 4.0 : -4.0));
-			var offsetLocalY = (i == 0 ? 0.0 : (Random.bool() ? 3.0 : -3.0));
-			var wx = center.x + offsetLocalX * Math.cos( angle ) - offsetLocalY * Math.sin( angle );
-			var wy = center.y + offsetLocalY * Math.cos( angle ) + offsetLocalX * Math.sin( angle );
-			var pos = new Point( wx, wy );
-			crypt.offset( pos );
-			if (rectFits( block, crypt )) {
-				geometry.push( crypt );
-				mausoleums.push( pos );
-			}
+		// Place 1 small mausoleum / chapel
+		var mw = 1.8 + Random.float() * 0.6;
+		var mh = 1.3 + Random.float() * 0.5;
+		var crypt = Polygon.rect( mw, mh );
+		crypt.rotate( angle );
+		crypt.offset( plotCenter );
+		var mausoleumPos:Point = null;
+		if (rectFits( enclosure, crypt )) {
+			geometry.push( crypt );
+			mausoleumPos = plotCenter;
 		}
 
-		// Place ordered grave / headstone rows
-		var stepX = 1.5;
-		var stepY = 2.1;
-		var x = minX + stepX;
-		while (x <= maxX - stepX) {
-			var y = minY + stepY;
-			while (y <= maxY - stepY) {
-				var wx = center.x + x * Math.cos( angle ) - y * Math.sin( angle );
-				var wy = center.y + y * Math.cos( angle ) + x * Math.sin( angle );
+		// Place neat rows of headstones inside the compact enclosure
+		var stepX = 1.4;
+		var stepY = 1.8;
+		var x = minX + stepX * 0.8;
+		while (x <= maxX - stepX * 0.8) {
+			var y = minY + stepY * 0.8;
+			while (y <= maxY - stepY * 0.8) {
+				var wx = plotCenter.x + x * Math.cos( angle ) - y * Math.sin( angle );
+				var wy = plotCenter.y + y * Math.cos( angle ) + x * Math.sin( angle );
 				var pos = new Point( wx, wy );
 
-				var nearMausoleum = false;
-				for (m in mausoleums)
-					if (Point.distance( pos, m ) < 2.6) {
-						nearMausoleum = true;
-						break;
-					}
-
+				var nearMausoleum = mausoleumPos != null && Point.distance( pos, mausoleumPos ) < 2.2;
 				if (!nearMausoleum) {
-					var grave = Polygon.rect( 0.65, 1.15 );
+					var grave = Polygon.rect( 0.55, 0.95 );
 					grave.rotate( angle );
 					grave.offset( pos );
-					if (rectFits( block, grave ))
+					if (rectFits( enclosure, grave ))
 						geometry.push( grave );
 				}
 				y += stepY;
 			}
 			x += stepX;
-		}
-
-		if (geometry.length == 0) {
-			var fallback = Polygon.rect( 1.6, 1.6 );
-			fallback.rotate( angle );
-			fallback.offset( center );
-			geometry.push( fallback );
 		}
 	}
 

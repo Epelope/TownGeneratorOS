@@ -1,6 +1,9 @@
 package com.watabou.towngenerator;
 
 import openfl.display.Sprite;
+import openfl.text.TextField;
+import openfl.text.TextFieldAutoSize;
+import openfl.text.TextFormat;
 
 import com.watabou.coogee.Scene;
 
@@ -13,6 +16,7 @@ import com.watabou.towngenerator.ui.Tooltip;
 class TownScene extends Scene {
 
 	private var buttons	: Sprite;
+	private var title	: Sprite;
 	private var map		: CityMap;
 
 	public function new() {
@@ -20,6 +24,33 @@ class TownScene extends Scene {
 
 		map = new CityMap( Model.instance );
 		addChild( map );
+
+		title = new Sprite();
+		title.mouseEnabled = false;
+		title.mouseChildren = false;
+		title.scaleX = title.scaleY = 0.42;
+		if (Model.instance.name != null) {
+			var cityName = Model.instance.name.toUpperCase();
+			var fmtMain = new TextFormat( "Georgia, Times New Roman, serif", 16, CityMap.palette.dark, true );
+			var fmtHalo = new TextFormat( "Georgia, Times New Roman, serif", 16, CityMap.palette.paper, true );
+			for (ho in [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+				var htf = new TextField();
+				htf.autoSize = TextFieldAutoSize.LEFT;
+				htf.selectable = false;
+				htf.defaultTextFormat = fmtHalo;
+				htf.text = cityName;
+				htf.x = ho[0];
+				htf.y = ho[1];
+				title.addChild( htf );
+			}
+			var tf = new TextField();
+			tf.autoSize = TextFieldAutoSize.LEFT;
+			tf.selectable = false;
+			tf.defaultTextFormat = fmtMain;
+			tf.text = cityName;
+			title.addChild( tf );
+		}
+		addChild( title );
 
 		addChild( new Tooltip() );
 
@@ -31,7 +62,10 @@ class TownScene extends Scene {
 		var smallCity = new CitySizeButton( "Small City", 15, 24 );
 		var largeCity = new CitySizeButton( "Large City", 24, 40 );
 		var labelsBtn = new Button( "Labels" );
-		labelsBtn.click.add( function() map.toggleLabels() );
+		labelsBtn.click.add( function() {
+			var vis = map.toggleLabels();
+			title.visible = vis;
+		} );
 
 		var pos = 0.0;
 		for (btn in [smallTown, largeTown, smallCity, largeCity, labelsBtn]) {
@@ -59,5 +93,8 @@ class TownScene extends Scene {
 
 		buttons.x = rWidth - buttons.width - 1;
 		buttons.y = 1;
+
+		title.x = 6;
+		title.y = 4;
 	}
 }

@@ -16,14 +16,11 @@ class UniversityWard extends Ward {
 
 	override public function createGeometry() {
 		var block = getCityBlock();
-		var thickness = Math.max( 1.5, Math.min( 4.0, Math.sqrt( Math.abs( block.square ) ) * 0.18 ) );
-		var quad = Cutter.ring( block, thickness );
-
-		geometry = quad.length > 0 ? quad : Ward.createOrthoBuilding( block, 40, 0.8 );
+		geometry = Ward.createOrthoBuilding( block, 55, 0.72 );
 
 		// Add 1-2 circular or octagonal tower polygons
 		var nTowers = Random.bool( 0.5 ) ? 2 : 1;
-		var towerR = Math.max( 1.2, Math.min( 2.8, Math.sqrt( Math.abs( block.square ) ) * 0.1 ) );
+		var towerR = Math.max( 1.2, Math.min( 2.4, Math.sqrt( Math.abs( block.square ) ) * 0.085 ) );
 		var center = block.centroid;
 
 		for (i in 0...nTowers) {
