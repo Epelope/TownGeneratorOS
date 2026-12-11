@@ -63,6 +63,9 @@ class Model {
 
 	public var border	: CurtainWall;
 	public var wall		: CurtainWall;
+	public var innerWall: CurtainWall;
+
+	public var corePatches : Array<Patch>;
 
 	public var cityRadius	: Float;
 
@@ -106,6 +109,8 @@ class Model {
 		river = [];
 		bridges = [];
 		riverWidth = Ward.MAIN_STREET * (2.5 + Random.float() * 1.5);
+		innerWall = null;
+		corePatches = [];
 
 		buildPatches();
 		optimizeJunctions();
@@ -197,6 +202,18 @@ class Model {
 	private function buildWalls():Void {
 		var reserved = citadel != null ? citadel.shape.copy() : [];
 
+		if (nPatches >= 15) {
+			var coreCount = Math.round( nPatches * (0.35 + Random.float() * 0.15) );
+			if (coreCount < 3) coreCount = 3;
+			corePatches = inner.slice( 0, coreCount );
+			for (p in corePatches)
+				p.isCore = true;
+
+			innerWall = new CurtainWall( true, this, corePatches, reserved );
+			degradeInnerWall();
+			innerWall.buildTowers();
+		}
+
 		border = new CurtainWall( wallsNeeded, this, inner, reserved );
 		if (wallsNeeded) {
 			wall = border;
@@ -208,6 +225,8 @@ class Model {
 		waterbody = waterbody.filter( function( p:Patch ) return patches.contains( p ) );
 
 		gates = border.gates;
+		if (innerWall != null)
+			gates = gates.concat( innerWall.gates );
 
 		if (citadel != null) {
 			var castle = new Castle( this, citadel );
@@ -218,6 +237,31 @@ class Model {
 				throw new Error( "Bad citadel shape!" );
 
 			gates = gates.concat( castle.wall.gates );
+		}
+	}
+
+	private function degradeInnerWall():Void {
+		var len = innerWall.shape.length;
+		if (len < 3) return;
+
+		var frac = 0.3 + Random.float() * 0.2;
+		var toDemolish = Math.round( len * frac );
+		if (toDemolish < 1) toDemolish = 1;
+		if (toDemolish >= len) toDemolish = len - 1;
+
+		var start = Random.int( 0, len );
+		if (toDemolish >= 4 && Random.bool( 0.5 )) {
+			var arc1 = Std.int( toDemolish / 2 );
+			var arc2 = toDemolish - arc1;
+			for (i in 0...arc1)
+				innerWall.segments[(start + i) % len] = false;
+			var gap = Std.int( Math.max( 1, Std.int( (len - toDemolish) / 2 ) ) );
+			var start2 = (start + arc1 + gap) % len;
+			for (i in 0...arc2)
+				innerWall.segments[(start2 + i) % len] = false;
+		} else {
+			for (i in 0...toDemolish)
+				innerWall.segments[(start + i) % len] = false;
 		}
 	}
 
@@ -298,6 +342,13 @@ class Model {
 				}
 			} else
 				throw new Error( "Unable to build a street!" );
+		}
+
+		if (innerWall != null) {
+			var len = innerWall.shape.length;
+			for (i in 0...len)
+				if (!innerWall.segments[i])
+					streets.push( [innerWall.shape[i], innerWall.shape[(i + 1) % len]] );
 		}
 
 		tidyUpRoads();

@@ -38,7 +38,8 @@ class Ward {
 
 		var innerPatch = model.wall == null || patch.withinWalls;
 		patch.shape.forEdge( function( v0, v1 ) {
-			if (model.wall != null && model.wall.bordersBy( patch, v0, v1 ))
+			if ((model.wall != null && model.wall.bordersBy( patch, v0, v1 )) ||
+				(model.innerWall != null && model.innerWall.bordersBy( patch, v0, v1 )))
 				// Not too close to the wall
 				insetDist.push( MAIN_STREET/2 );
 			else {
@@ -49,7 +50,8 @@ class Ward {
 							onStreet = true;
 							break;
 						}
-				insetDist.push( (onStreet ? MAIN_STREET : (innerPatch ? REGULAR_STREET : ALLEY)) / 2 );
+				var regularWidth = patch.isCore ? REGULAR_STREET * 0.75 : REGULAR_STREET;
+				insetDist.push( (onStreet ? MAIN_STREET : (innerPatch ? regularWidth : ALLEY)) / 2 );
 			}
 		} );
 
@@ -122,7 +124,7 @@ class Ward {
 
 	public static function rateLocation(model:Model, patch:Patch ):Float return 0;
 
-	public static function createAlleys( p:Polygon, minSq:Float, gridChaos:Float, sizeChaos:Float, emptyProb:Float=0.04, split=true ):Array<Polygon> {
+	public static function createAlleys( p:Polygon, minSq:Float, gridChaos:Float, sizeChaos:Float, emptyProb:Float=0.04, split=true, alleyWidth:Float=ALLEY ):Array<Polygon> {
 		// Looking for the longest edge to cut it
 		var v:Point = null;
 		var length = -1.0;
@@ -141,7 +143,7 @@ class Ward {
 		var angleSpread = Math.PI / 6 * gridChaos * (p.square < minSq * 4 ? 0.0 : 1);
 		var b = (Random.float() - 0.5) * angleSpread;
 
-		var halves = Cutter.bisect( p, v, ratio, b, split ? ALLEY : 0.0 );
+		var halves = Cutter.bisect( p, v, ratio, b, split ? alleyWidth : 0.0 );
 
 		var buildings = [];
 		for (half in halves) {
@@ -149,7 +151,7 @@ class Ward {
 				if (!Random.bool( emptyProb ))
 					buildings.push( half );
 			} else {
-				buildings = buildings.concat( createAlleys( half, minSq, gridChaos, sizeChaos, emptyProb, half.square > minSq / (Random.float() * Random.float()) ) );
+				buildings = buildings.concat( createAlleys( half, minSq, gridChaos, sizeChaos, emptyProb, half.square > minSq / (Random.float() * Random.float()), alleyWidth ) );
 			}
 		}
 

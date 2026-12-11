@@ -35,7 +35,20 @@ class Topology {
 			blocked = blocked.concat( model.citadel.shape );
 		if (model.wall != null)
 			blocked = blocked.concat( model.wall.shape );
+		if (model.innerWall != null) {
+			var len = model.innerWall.shape.length;
+			for (i in 0...len) {
+				var v = model.innerWall.shape[i];
+				// Block only intact wall vertices so demolished ring segments remain passable
+				if (model.innerWall.segments[i] && model.innerWall.segments[(i + len - 1) % len])
+					blocked.push( v );
+			}
+		}
 		blocked = blocked.difference( model.gates );
+		if (model.plaza != null)
+			blocked = blocked.difference( model.plaza.shape );
+		if (model.center != null)
+			blocked.remove( model.center );
 
 		var border = model.border.shape;
 
