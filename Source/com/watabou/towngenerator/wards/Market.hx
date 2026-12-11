@@ -9,6 +9,8 @@ import com.watabou.geom.GeomUtils;
 import com.watabou.towngenerator.building.Patch;
 import com.watabou.towngenerator.building.Model;
 
+using com.watabou.utils.PointExtender;
+
 class Market extends Ward {
 
 	override public function createGeometry() {
@@ -49,6 +51,35 @@ class Market extends Ward {
 		}
 
 		geometry = [object];
+
+		// Add neat rows of small rectangular market stalls around the plaza
+		var block = getCityBlock();
+		var c = block.centroid;
+		var angle = (v0 != null && v1 != null) ? Math.atan2( v1.y - v0.y, v1.x - v0.x ) : 0.0;
+		var u = new Point( Math.cos( angle ), Math.sin( angle ) );
+		var n = new Point( -u.y, u.x );
+		var objCenter = object.centroid;
+
+		for (row in [-1, 1]) {
+			var rowOffset = row * (2.6 + Random.float() * 0.8);
+			for (col in -2...3) {
+				if (Random.bool( 0.22 )) continue;
+				var pos = c.add( u.scale( col * 1.75 ) ).add( n.scale( rowOffset ) );
+				if (Point.distance( pos, objCenter ) < 2.2) continue;
+				var stall = Polygon.rect( 1.15, 0.7 );
+				stall.rotate( angle );
+				stall.offset( pos );
+				var fits = true;
+				for (v in stall) {
+					if (!com.watabou.towngenerator.building.Building.pointInPolygon( v, block )) {
+						fits = false;
+						break;
+					}
+				}
+				if (fits)
+					geometry.push( stall );
+			}
+		}
 	}
 
 	public static function rateLocation( model:Model, patch:Patch ):Float {

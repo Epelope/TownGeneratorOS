@@ -85,15 +85,24 @@ class CityMap extends Sprite {
 				case CraftsmenWard, MerchantWard, GateWard, Slum, AdministrationWard, MilitaryWard, PatriciateWard, Farm:
 					drawWardBuildings( g, patch.ward );
 				case Park:
-					brush.setColor( g, palette.medium );
-					for (grove in patch.ward.geometry)
-						g.drawPolygon( grove );
+					var pk:Park = cast patch.ward;
+					if (pk.lawn != null) {
+						brush.setFill( g, palette.foliage, 0.24 );
+						brush.noStroke( g );
+						g.drawPolygon( pk.lawn );
+						g.endFill();
+					}
+					brush.setFill( g, palette.foliage, 0.72 );
+					brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.7, true, 0.45 );
+					for (tree in patch.ward.geometry)
+						g.drawPolygon( tree );
+					g.endFill();
 				case UniversityWard:
 					drawBuilding( g, patch.ward.geometry, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.2 );
 				case CemeteryWard:
 					var cem:CemeteryWard = cast patch.ward;
 					if (cem.enclosure != null) {
-						brush.setFill( g, palette.medium, 0.28 );
+						brush.setFill( g, palette.foliage, 0.22 );
 						brush.setStroke( g, palette.dark, Brush.THIN_STROKE, true, 0.6 );
 						g.drawPolygon( cem.enclosure );
 						g.endFill();
@@ -237,12 +246,28 @@ class CityMap extends Sprite {
 		}
 	}
 
+	private static function smoothRoad( road:Street ):Array<Point> {
+		if (road.length < 3) return road;
+		var pts:Array<Point> = [road[0]];
+		for (i in 0...road.length - 1) {
+			var a = road[i];
+			var b = road[i + 1];
+			if (i > 0)
+				pts.push( new Point( a.x + (b.x - a.x) * 0.22, a.y + (b.y - a.y) * 0.22 ) );
+			if (i < road.length - 2)
+				pts.push( new Point( a.x + (b.x - a.x) * 0.78, a.y + (b.y - a.y) * 0.78 ) );
+		}
+		pts.push( road[road.length - 1] );
+		return pts;
+	}
+
 	private function drawRoad( g:Graphics, road:Street ):Void {
+		var smoothed = smoothRoad( road );
 		g.lineStyle( Ward.MAIN_STREET + Brush.NORMAL_STROKE, palette.medium, false, null, CapsStyle.NONE );
-		g.drawPolyline( road );
+		g.drawPolyline( smoothed );
 
 		g.lineStyle( Ward.MAIN_STREET - Brush.NORMAL_STROKE, palette.paper );
-		g.drawPolyline( road );
+		g.drawPolyline( smoothed );
 	}
 
 	private function drawWall( g:Graphics, wall:CurtainWall, large:Bool ):Void {

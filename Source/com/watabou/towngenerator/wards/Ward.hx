@@ -173,6 +173,102 @@ class Ward {
 
 	public static function rateLocation(model:Model, patch:Patch ):Float return 0;
 
+	public static function createStreetBuildings( p:Polygon, minSq:Float, gridChaos:Float, sizeChaos:Float, emptyProb:Float=0.04, alleyWidth:Float=ALLEY ):Array<Polygon> {
+		var blockArea = Math.abs( p.square );
+		var subBlocks = blockArea > minSq * 10.0 ?
+			createAlleys( p, minSq * 7.5, gridChaos, sizeChaos, 0.0, true, alleyWidth ) :
+			[p];
+
+		var result:Array<Polygon> = [];
+		var baseSize = Math.max( 1.8, Math.min( 4.2, Math.sqrt( minSq ) * 0.72 ) );
+
+		function rectFitsSub( sub:Polygon, rect:Polygon ):Bool {
+			if (!Building.pointInPolygon( rect.centroid, sub )) return false;
+			for (v in rect)
+				if (!Building.pointInPolygon( v, sub ))
+					return false;
+			return true;
+		}
+
+		function overlapsAny( placed:Array<Polygon>, rect:Polygon ):Bool {
+			var rc = rect.centroid;
+			for (other in placed) {
+				if (Point.distance( rc, other.centroid ) > baseSize * 2.8)
+					continue;
+				if (Building.pointInPolygon( rc, other ) || Building.pointInPolygon( other.centroid, rect ))
+					return true;
+				for (v in rect)
+					if (Building.pointInPolygon( v, other ))
+						return true;
+				for (v in other)
+					if (Building.pointInPolygon( v, rect ))
+						return true;
+			}
+			return false;
+		}
+
+		for (sub in subBlocks) {
+			if (Math.abs( sub.square ) < minSq * 0.8) continue;
+			var subCenter = sub.centroid;
+			var placed:Array<Polygon> = [];
+
+			sub.forEdge( function( v0:Point, v1:Point ) {
+				var edgeVec = v1.subtract( v0 );
+				var edgeLen = edgeVec.length;
+				if (edgeLen < baseSize * 0.9) return;
+
+				var u = edgeVec.clone();
+				u.normalize( 1.0 );
+				var angle = Math.atan2( u.y, u.x );
+				var n = new Point( -u.y, u.x );
+				var mid = new Point( (v0.x + v1.x) * 0.5, (v0.y + v1.y) * 0.5 );
+				if ((subCenter.x - mid.x) * n.x + (subCenter.y - mid.y) * n.y < 0)
+					n = new Point( -n.x, -n.y );
+
+				var cursor = 0.35;
+				while (cursor + baseSize * 0.75 <= edgeLen - 0.35) {
+					var w = baseSize * (0.85 + Random.float() * (0.55 + sizeChaos * 0.3));
+					var d = baseSize * (0.62 + Random.float() * 0.35);
+					if (cursor + w > edgeLen - 0.25)
+						w = edgeLen - 0.25 - cursor;
+
+					if (w >= baseSize * 0.65) {
+						if (!Random.bool( emptyProb )) {
+							var pos = v0.add( u.scale( cursor + w * 0.5 ) ).add( n.scale( d * 0.5 + 0.14 ) );
+							var house = Polygon.rect( w, d );
+							house.rotate( angle );
+							house.offset( pos );
+							if (rectFitsSub( sub, house ) && !overlapsAny( placed, house )) {
+								placed.push( house );
+							} else {
+								// Try a slightly shallower townhouse if the block is narrow
+								var d2 = d * 0.72;
+								var pos2 = v0.add( u.scale( cursor + w * 0.5 ) ).add( n.scale( d2 * 0.5 + 0.14 ) );
+								var house2 = Polygon.rect( w * 0.9, d2 );
+								house2.rotate( angle );
+								house2.offset( pos2 );
+								if (rectFitsSub( sub, house2 ) && !overlapsAny( placed, house2 ))
+									placed.push( house2 );
+							}
+						}
+						cursor += w + 0.28 + Random.float() * 0.35;
+					} else {
+						break;
+					}
+				}
+			} );
+
+			for (h in placed)
+				result.push( h );
+		}
+
+		// Fallback if a tiny irregular block couldn't fit perimeter houses
+		if (result.length == 0)
+			return createAlleys( p, minSq, gridChaos, sizeChaos, emptyProb, true, alleyWidth );
+
+		return result;
+	}
+
 	public static function createAlleys( p:Polygon, minSq:Float, gridChaos:Float, sizeChaos:Float, emptyProb:Float=0.04, split=true, alleyWidth:Float=ALLEY ):Array<Polygon> {
 		// Looking for the longest edge to cut it
 		var v:Point = null;

@@ -9,8 +9,9 @@ class Palette {
 	public var water	: Int;
 	public var shore	: Int;
 	public var bridge	: Int;
+	public var foliage	: Int;
 
-	public inline function new( paper, light, medium, dark, water=0x98b4c4, shore=0x6d8491, bridge=0x8c7b6b ) {
+	public inline function new( paper, light, medium, dark, water=0x98b4c4, shore=0x6d8491, bridge=0x8c7b6b, foliage=0x7c8f6b ) {
 		this.paper	= paper;
 		this.light	= light;
 		this.medium	= medium;
@@ -18,6 +19,7 @@ class Palette {
 		this.water	= water;
 		this.shore	= shore;
 		this.bridge	= bridge;
+		this.foliage = foliage;
 	}
 
 	public static var DEFAULT	= new Palette( 0xccc5b8, 0x99948a, 0x67635c, 0x1a1917, 0x98b4c4, 0x6d8491, 0x8c7b6b );
