@@ -28,5 +28,15 @@ class CommonWard extends Ward {
 
 		if (!model.isEnclosed( patch ))
 			filterOutskirts();
+
+		if (Std.is( this, PatriciateWard ) || Std.is( this, AdministrationWard )) {
+			buildBuildings( 0.32, 0.30, 0.35 );
+		} else if (Std.is( this, MerchantWard )) {
+			buildBuildings( 0.18, 0.24, 0.32 );
+		} else if (Std.is( this, CraftsmenWard ) || Std.is( this, GateWard )) {
+			buildBuildings( 0.0, 0.08, 0.18 );
+		} else {
+			buildBuildings( 0.0, 0.0, 0.0 );
+		}
 	}
 }

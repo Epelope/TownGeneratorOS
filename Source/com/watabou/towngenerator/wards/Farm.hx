@@ -15,6 +15,7 @@ class Farm extends Ward {
 		housing.offset( pos );
 
 		geometry = Ward.createOrthoBuilding( housing, 8, 0.5 );
+		buildBuildings( 0.0, 0.0, 0.12 );
 	}
 
 	override public inline function getLabel() return "Farm";
