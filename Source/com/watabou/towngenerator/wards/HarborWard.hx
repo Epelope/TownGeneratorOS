@@ -76,7 +76,7 @@ class HarborWard extends Ward {
 		var heroBounds = spawnHeroStructures( block, "HarborWard" );
 		var placed:Array<Polygon> = [];
 		if (Math.abs( block.square ) > 420) {
-			placed = Ward.createStreetBuildings( block, 48, 0.15, 0.35, 0.12, Ward.ALLEY * 1.5, model, heroBounds );
+			placed = Ward.createStreetBuildings( block, 48, 0.15, 0.35, 0.12, Ward.ALLEY * 1.5, model, heroBounds, blocks, 1 );
 		} else {
 			var blockCenter = block.centroid;
 

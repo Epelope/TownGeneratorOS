@@ -30,6 +30,10 @@ class Ward {
 	public var buildings		: Array<Building>;
 	public var heroStructures	: Array<HeroStructure>;
 	public var yardDetail		: Null<com.watabou.towngenerator.building.YardDetail>;
+	// Built-up blocks (the ground between them is streets and alleys)
+	public var blocks			: Array<Polygon> = [];
+	// The ward's land inside the surrounding streets
+	public var cityBlock		: Null<Polygon>;
 
 	public function new( model:Model, patch:Patch ) {
 		this.model = model;
@@ -79,7 +83,7 @@ class Ward {
 			var b = Building.fromLot( lot, tier, courtyardProb, uProb, lProb );
 			var overlaps = false;
 			for (prev in buildings) {
-				if (polysOverlap( b.shape, prev.shape, 0.25 )) {
+				if (polysOverlap( b.shape, prev.shape, 0.1 )) {
 					overlaps = true;
 					break;
 				}
@@ -116,9 +120,10 @@ class Ward {
 			}
 		} );
 
-		return patch.shape.isConvex() ?
+		cityBlock = patch.shape.isConvex() ?
 			patch.shape.shrink( insetDist ) :
 			patch.shape.buffer( insetDist );
+		return cityBlock;
 	}
 
 	private function filterOutskirts() {
@@ -529,7 +534,219 @@ class Ward {
 		return bestRect;
 	}
 
-	public static function createStreetBuildings( p:Polygon, minSq:Float, gridChaos:Float, sizeChaos:Float, emptyProb:Float=0.04, alleyWidth:Float=ALLEY, ?model:Model, ?avoidBounds:Array<Polygon> ):Array<Polygon> {
+	// Moves every edge of a simple polygon d inwards. Null when an edge would vanish or flip,
+	// or the result crosses itself (the block is too narrow for that depth).
+	public static function offsetRing( p:Polygon, d:Float ):Null<Polygon> {
+		var n = p.length;
+		if (n < 3 || d <= 0) return null;
+		var dirs = [for (i in 0...n) { var e = p[(i + 1) % n].subtract( p[i] ); if (e.length < 1e-6) return null; e.normalize( 1.0 ); e; }];
+		var sign = p.square > 0 ? 1.0 : -1.0;
+		var m0 = GeomUtils.interpolate( p[0], p[1] );
+		var probe = new Point( m0.x - dirs[0].y * sign * 0.01, m0.y + dirs[0].x * sign * 0.01 );
+		if (!Building.pointInPolygon( probe, p )) sign = -sign;
+		var norms = [for (u in dirs) new Point( -u.y * sign, u.x * sign )];
+		var out:Array<Point> = [];
+		for (i in 0...n) {
+			var j = (i + n - 1) % n;
+			var a = p[j].add( norms[j].scale( d ) );
+			var b = p[i].add( norms[i].scale( d ) );
+			var cross = dirs[j].x * dirs[i].y - dirs[j].y * dirs[i].x;
+			if (Math.abs( cross ) < 1e-3)
+				out.push( b );
+			else {
+				var x = GeomUtils.intersectLines( a.x, a.y, dirs[j].x, dirs[j].y, b.x, b.y, dirs[i].x, dirs[i].y );
+				if (x == null) return null;
+				out.push( new Point( a.x + dirs[j].x * x.x, a.y + dirs[j].y * x.x ) );
+			}
+		}
+		for (i in 0...n) {
+			var e = out[(i + 1) % n].subtract( out[i] );
+			if (e.length < 0.2 || e.x * dirs[i].x + e.y * dirs[i].y <= 0) return null;
+		}
+		for (i in 0...n) for (k in (i + 2)...n) {
+			if (i == 0 && k == n - 1) continue;
+			if (segmentsCross( out[i], out[(i + 1) % n], out[k], out[(k + 1) % n] )) return null;
+		}
+		var res = new Polygon( out );
+		for (v in res) if (!Building.pointInPolygon( v, p )) return null;
+		return res;
+	}
+
+	static function segmentsCross( a:Point, b:Point, c:Point, d:Point ):Bool {
+		inline function orient( p:Point, q:Point, r:Point ) return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+		var o1 = orient( a, b, c ), o2 = orient( a, b, d ), o3 = orient( c, d, a ), o4 = orient( c, d, b );
+		return o1 * o2 < 0 && o3 * o4 < 0;
+	}
+
+	// Drops corners next to edges shorter than thr, cutting convex corners off (so the result
+	// stays inside the block), until no edge is that short
+	public static function dropShortEdges( p:Polygon, thr:Float ):Polygon {
+		var pts = [for (v in p) v];
+		var sign = p.square > 0 ? 1.0 : -1.0;
+		inline function turn( i:Int ):Float {
+			var n = pts.length;
+			var a = pts[(i + n - 1) % n], v = pts[i], c = pts[(i + 1) % n];
+			return ((v.x - a.x) * (c.y - v.y) - (v.y - a.y) * (c.x - v.x)) * sign;
+		}
+		var guard = 0;
+		while (pts.length > 3 && guard++ < 64) {
+			var n = pts.length;
+			var best = -1, bestLen = thr;
+			for (i in 0...n) {
+				var l = Point.distance( pts[i], pts[(i + 1) % n] );
+				if (l < bestLen) { bestLen = l; best = i; }
+			}
+			if (best == -1) break;
+			var i0 = best, i1 = (best + 1) % n;
+			var c0 = turn( i0 ) > 0, c1 = turn( i1 ) > 0;
+			if (c0 && (!c1 || Point.distance( pts[(i0 + n - 1) % n], pts[i0] ) < Point.distance( pts[i1], pts[(i1 + 1) % n] )))
+				pts.splice( i0, 1 );
+			else if (c1)
+				pts.splice( i1, 1 );
+			else break;
+		}
+		return new Polygon( pts );
+	}
+
+	// Fills a block with rings of lots that follow its outline and turn its corners, like a
+	// medieval block: houses on every frontage with L-shaped houses on the corners, a second
+	// ring behind them in deep blocks, and a yard left in the middle. Lot sides run square to
+	// the street. The gap between neighbouring houses is the usual one.
+	public static function fillBlockRings( sub:Polygon, baseSize:Float, emptyProb:Float, maxRings:Int, ?model:Model, ?avoidBounds:Array<Polygon> ):Null<Array<Polygon>> {
+		var placed:Array<Polygon> = [];
+		var front = dropShortEdges( sub, baseSize * 0.6 );
+		var rings = 0;
+
+		function tryPlace( house:Polygon, minComp:Float ):Bool {
+			inline function no( r:String ) { #if debug_rings trace( 'WHY ' + r ); #end return false; }
+			if (Math.abs( house.square ) < 1.0 || house.compactness < minComp) return no( 'shape' );
+			var shortest = Math.POSITIVE_INFINITY;
+			house.forEdge( function( a, b ) shortest = Math.min( shortest, Point.distance( a, b ) ) );
+			if (shortest < 0.45) return no( 'short' );
+			if (!polyClearsTowers( model, house )) return no( 'tower' );
+			if (!polyClearsRiver( model, house )) return no( 'river' );
+			if (avoidBounds != null)
+				for (ab in avoidBounds) if (polysOverlap( house, ab, 0.25 )) return no( 'hero' );
+			for (o in placed) if (Point.distance( o.centroid, house.centroid ) < baseSize * 4 && polysOverlap( house, o, 0.1 )) return no( 'overlap' );
+			#if debug_rings trace( 'WHY ok' ); #end
+			placed.push( house );
+			return true;
+		}
+
+		while (rings < maxRings && front != null && front.length >= 3) {
+			var depth = baseSize * (0.95 + Random.float() * 0.2);
+			var back:Polygon = null;
+			while (back == null && depth >= baseSize * 0.6) {
+				back = offsetRing( front, depth );
+				if (back == null) depth *= 0.8;
+			}
+			if (back == null) break;
+
+			var n = front.length;
+			var us = [for (i in 0...n) { var e = front[(i + 1) % n].subtract( front[i] ); e.normalize( 1.0 ); e; }];
+			var ls = [for (i in 0...n) Point.distance( front[i], front[(i + 1) % n] )];
+			// Inward normal of each edge
+			var ns = [for (i in 0...n) { var d = back[i].subtract( front[i] ); var nn = new Point( -us[i].y, us[i].x ); if (nn.x * d.x + nn.y * d.y < 0) nn = new Point( us[i].y, -us[i].x ); nn; }];
+			// Where the back line of edge i starts and ends, measured along edge i
+			var tLo = [for (i in 0...n) Math.max( 0.0, back[i].subtract( front[i] ).dot( us[i] ) )];
+			var tHi = [for (i in 0...n) Math.min( ls[i], back[(i + 1) % n].subtract( front[i] ).dot( us[i] ) )];
+
+			// L-shaped corner houses: wing along the previous edge (wIn) and along this edge (wOut)
+			var cornerIn = [for (i in 0...n) 0.0];
+			var cornerOut = [for (i in 0...n) 0.0];
+			for (i in 0...n) {
+				var j = (i + n - 1) % n;
+				var cosT = us[j].x * us[i].x + us[j].y * us[i].y;
+				if (cosT > 0.82 || cosT < -0.5) continue;
+				var A = front[i], A2 = back[i];
+				var needIn = A.subtract( A2 ).dot( us[j] ), needOut = A2.subtract( A ).dot( us[i] );
+				if (needIn < 0 || needOut < 0) continue;
+				var wIn = Math.max( needIn + 0.6, baseSize * (0.75 + Random.float() * 0.4) );
+				var wOut = Math.max( needOut + 0.6, baseSize * (0.75 + Random.float() * 0.4) );
+				if (wIn > ls[j] * 0.45 || wOut > ls[i] * 0.45) continue;
+				var e0 = A.subtract( us[j].scale( wIn ) ), f0 = e0.add( ns[j].scale( depth ) );
+				var e1 = A.add( us[i].scale( wOut ) ), f1 = e1.add( ns[i].scale( depth ) );
+				var corner = new Polygon( [
+					e0.add( ns[j].scale( 0.14 ) ), A.add( ns[j].scale( 0.14 ) ).add( ns[i].scale( 0.14 ) ), e1.add( ns[i].scale( 0.14 ) ),
+					f1, A2, f0
+				] );
+				if (!Random.bool( emptyProb ) && tryPlace( corner, 0.3 )) {
+					cornerIn[i] = wIn;
+					cornerOut[i] = wOut;
+				}
+			}
+
+			for (i in 0...n) {
+				var A = front[i];
+				var cornerHere = cornerOut[i] > 0, cornerNext = cornerIn[(i + 1) % n] > 0;
+				var tStart = cornerHere ? cornerOut[i] : tLo[i];
+				var tEnd = cornerNext ? ls[i] - cornerIn[(i + 1) % n] : tHi[i];
+				var span = tEnd - tStart;
+				if (span < baseSize * 0.55) continue;
+
+				// Lot widths, stretched so they fill the whole frontage
+				var widths:Array<Float> = [];
+				var gaps:Array<Float> = [];
+				var used = 0.0;
+				while (true) {
+					var roll = Random.float();
+					var w = roll < 0.2 ? baseSize * (1.5 + Random.float() * 0.6) :
+						(roll > 0.8 ? baseSize * (0.6 + Random.float() * 0.2) : baseSize * (0.85 + Random.float() * 0.5));
+					var g = 0.28 + Random.float() * 0.35;
+					if (used + g + w > span) break;
+					widths.push( w );
+					gaps.push( g );
+					used += g + w;
+				}
+				if (widths.length == 0) {
+					widths.push( span - 0.6 );
+					gaps.push( 0.3 );
+					used = span - 0.3;
+				}
+				var lead = cornerHere ? gaps[0] : gaps[0] * 0.5;
+				var endGap = cornerNext ? 0.28 + Random.float() * 0.35 : 0.15;
+				var innerGaps = 0.0;
+				for (k in 1...gaps.length) innerGaps += gaps[k];
+				var wSum = 0.0;
+				for (w in widths) wSum += w;
+				var stretch = (span - lead - innerGaps - endGap) / wSum;
+				if (stretch <= 0.3) continue;
+
+				var t = tStart + lead;
+				for (k in 0...widths.length) {
+					if (k > 0) t += gaps[k];
+					var t0 = t;
+					t += widths[k] * stretch;
+					if (Random.bool( emptyProb )) continue;
+					var f = depth * (0.68 + Random.float() * 0.32);
+					var p0 = A.add( us[i].scale( t0 ) ), p1 = A.add( us[i].scale( t ) );
+					var house = new Polygon( [
+						p0.add( ns[i].scale( 0.14 ) ), p1.add( ns[i].scale( 0.14 ) ),
+						p1.add( ns[i].scale( f ) ), p0.add( ns[i].scale( f ) )
+					] );
+					tryPlace( house, 0.3 );
+				}
+			}
+			rings++;
+
+			// The next ring starts behind a narrow back yard
+			var next = offsetRing( back, 0.35 + Random.float() * 0.3 );
+			if (next != null) next = dropShortEdges( next, baseSize * 0.6 );
+			front = next;
+			if (next == null || Math.abs( next.square ) < baseSize * baseSize * 3.0)
+				break;
+		}
+		if (rings == 0) return null;
+
+		// A sizeable yard left in the middle sometimes gets an outbuilding
+		if (front != null && Math.abs( front.square ) > baseSize * baseSize * 2.2 && Random.bool( 0.45 )) {
+			var shed = fitRectInPoly( front, longestEdgeAngle( front ), baseSize * 1.2, baseSize * 0.9, 1.2, 1.0, null, model );
+			if (shed != null) tryPlace( shed, 0.3 );
+		}
+		return placed;
+	}
+
+	public static function createStreetBuildings( p:Polygon, minSq:Float, gridChaos:Float, sizeChaos:Float, emptyProb:Float=0.04, alleyWidth:Float=ALLEY, ?model:Model, ?avoidBounds:Array<Polygon>, ?blocksOut:Array<Polygon>, maxRings:Int=2 ):Array<Polygon> {
 		var blockArea = Math.abs( p.square );
 		if (blockArea < 3.0 || p.length < 3)
 			return [];
@@ -560,6 +777,15 @@ class Ward {
 
 		for (sub in subBlocks) {
 			if (Math.abs( sub.square ) < 3.5 || sub.length < 3) continue;
+			if (blocksOut != null) blocksOut.push( sub );
+			var ringLots = fillBlockRings( sub, baseSize, emptyProb, maxRings, model, avoidBounds );
+			#if debug_rings
+			trace( 'RING ' + (ringLots == null ? 'null' : '' + ringLots.length) + ' area=' + Std.int( Math.abs( sub.square ) ) + ' n=' + sub.length + ' base=' + Std.int( baseSize * 10 ) );
+			#end
+			if (ringLots != null && ringLots.length > 0) {
+				for (h in ringLots) result.push( h );
+				continue;
+			}
 			var subCenter = sub.centroid;
 			var placed:Array<Polygon> = [];
 

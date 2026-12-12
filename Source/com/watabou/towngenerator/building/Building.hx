@@ -20,6 +20,8 @@ class Building {
 	public var roofTint		: Int;
 	// Footprint type chosen in fromLot: rect, courtyard, u, t, octagon, annex, l
 	public var kind			: String;
+	// 0 sound, 1 shabby (patched, weathered), 2 ruined (burnt-out shell)
+	public var state		: Int = 0;
 
 	public function new( shape:Polygon, heightTier:Int=1, ?courtyard:Polygon, roofTint:Int=0 ) {
 		this.shape		= shape;
@@ -46,6 +48,21 @@ class Building {
 		var comp = lot.compactness;
 		var tint = pickRoofTint( heightTier );
 		var b:Null<Building> = null;
+
+		// Corner house from a block ring: [end0, outer corner, end1, back1, inner corner, back0]
+		if (lot.length == 6) {
+			b = createCornerL( lot, heightTier );
+			b.kind = "corner";
+			b.roofTint = tint;
+			return b;
+		}
+
+		// Fancy footprints only on near-rectangular lots; slanted lots get a plain house
+		if (!isNearRect( lot, 12 )) {
+			b = createStandard( lot, heightTier );
+			b.roofTint = tint;
+			return b;
+		}
 
 		// Hollow courtyard footprint for large, compact lots
 		if (area >= 24 && comp >= 0.46 && Random.bool( courtyardProb )) {
@@ -88,6 +105,18 @@ class Building {
 
 		b.roofTint = tint;
 		return b;
+	}
+
+	// Every corner within tolDeg of a right angle
+	public static function isNearRect( lot:Polygon, tolDeg:Float ):Bool {
+		if (lot.length != 4) return false;
+		var tol = Math.cos( (90 - tolDeg) * Math.PI / 180 );
+		for (i in 0...4) {
+			var a = lot[(i + 3) % 4].subtract( lot[i] ), b = lot[(i + 1) % 4].subtract( lot[i] );
+			var c = (a.x * b.x + a.y * b.y) / (a.length * b.length);
+			if (Math.abs( c ) > tol) return false;
+		}
+		return true;
 	}
 
 	private static function bilinear( q:Array<Point>, u:Float, v:Float ):Point {
@@ -340,6 +369,19 @@ class Building {
 		if (b.ridges.length == 0)
 			b.addClippedHip( pts[0], center );
 
+		return b;
+	}
+
+	// L-shaped house turning a street corner: two gabled wings meeting under a hip at the corner
+	private static function createCornerL( lot:Polygon, heightTier:Int ):Building {
+		var b = new Building( lot, heightTier );
+		var m0 = GeomUtils.interpolate( lot[0], lot[5] );
+		var mc = GeomUtils.interpolate( lot[1], lot[4] );
+		var m1 = GeomUtils.interpolate( lot[2], lot[3] );
+		b.ridges.push( new Segment( m0, mc ) );
+		b.ridges.push( new Segment( mc, m1 ) );
+		b.hips.push( new Segment( lot[1], mc ) );
+		b.hips.push( new Segment( lot[4], mc ) );
 		return b;
 	}
 

@@ -6,16 +6,20 @@ import com.watabou.utils.Random;
 import com.watabou.geom.Polygon;
 import com.watabou.geom.GeomUtils;
 import com.watabou.towngenerator.building.Building;
+import com.watabou.towngenerator.building.Crops;
 
 using com.watabou.utils.ArrayExtender;
 using com.watabou.utils.PointExtender;
 
 class Farm extends Ward {
 
-	public var fields		: Array<{shape:Polygon, tint:Int}>;
+	// Each field grows one crop (an id from Crops), its rows running at angle
+	public var fields		: Array<{shape:Polygon, tint:Int, crop:String, angle:Float}>;
 	public var hedgerows	: Array<{a:Point, b:Point}>;
 	public var furrows		: Array<{a:Point, b:Point}>;
 	public var hedges		: Array<{p:Point, r:Float, isOrchard:Bool}>;
+	// Grass yard around the farmhouse and barns
+	public var yard			: Null<Polygon>;
 
 	override public function createGeometry() {
 		var block = getCityBlock();
@@ -24,6 +28,7 @@ class Farm extends Ward {
 		hedgerows = [];
 		furrows = [];
 		hedges = [];
+		yard = null;
 		if (block == null || block.length < 3 || Math.abs( block.square ) < 4.0)
 			return;
 
@@ -34,7 +39,7 @@ class Farm extends Ward {
 			var didSplit = false;
 			for (p in parcels) {
 				var area = Math.abs( p.square );
-				if (area >= 32.0 && nextParcels.length + parcels.length < 18) {
+				if (area >= 55.0 && nextParcels.length + parcels.length < 12) {
 					var ang = Ward.longestEdgeAngle( p ) + Math.PI * 0.5 + (Random.float() - 0.5) * 0.34;
 					var dir = new Point( Math.cos( ang ), Math.sin( ang ) );
 					var perp = new Point( -dir.y, dir.x );
@@ -43,7 +48,7 @@ class Farm extends Ward {
 					var cutB = c.add( dir.scale( 80.0 ) );
 					var halves = p.cut( cutA, cutB, 0.75 );
 					if (halves != null && halves.length == 2 &&
-						Math.abs( halves[0].square ) >= 12.0 && Math.abs( halves[1].square ) >= 12.0) {
+						Math.abs( halves[0].square ) >= 20.0 && Math.abs( halves[1].square ) >= 20.0) {
 						nextParcels.push( halves[0] );
 						nextParcels.push( halves[1] );
 						didSplit = true;
@@ -67,6 +72,7 @@ class Farm extends Ward {
 			}
 		}
 		var homePoly = parcels[farmsteadIdx];
+		yard = roundCorners( homePoly );
 
 		var angle = Ward.longestEdgeAngle( homePoly );
 		var u = new Point( Math.cos( angle ), Math.sin( angle ) );
@@ -125,11 +131,17 @@ class Farm extends Ward {
 		// 2. Turn all non-farmstead parcels into richly textured plowed fields, wheat, pastures & orchards
 		for (pi in 0...parcels.length) {
 			if (pi == farmsteadIdx && geometry.length > 0) continue;
-			var fp = parcels[pi];
+			// Rounded, organic field outline (corners cut twice), as fields follow the lie of the land
+			var fp = roundCorners( roundCorners( parcels[pi] ) );
 			if (!Ward.polyClearsRiver( model, fp )) continue;
 
 			var tint = (pi * 3 + Random.int( 0, 6 )) % 6;
-			fields.push( {shape: fp, tint: tint} );
+			// Neighbouring fields of one farm grow different things
+			var crop = Crops.pick( model.cropMix );
+			if (fields.length > 0 && crop == fields[fields.length - 1].crop)
+				crop = Crops.pick( model.cropMix );
+			var rowAngle = Ward.longestEdgeAngle( fp ) + (Random.bool( 0.25 ) ? Math.PI * 0.5 : 0.0);
+			fields.push( {shape: fp, tint: tint, crop: crop, angle: rowAngle} );
 
 			// Continuous bumpy green hedgerow border lines + dense overlapping bushes along every edge
 			var len = fp.length;
@@ -138,53 +150,32 @@ class Farm extends Ward {
 				var v1 = fp[(ei + 1) % len];
 				hedgerows.push( {a: v0, b: v1} );
 				var eLen = Point.distance( v0, v1 );
-				var nBushes = Std.int( Math.max( 2, Math.min( 16, Math.ceil( eLen / 0.95 ) ) ) );
+				var nBushes = Std.int( Math.max( 1, Math.min( 24, Math.ceil( eLen / 0.8 ) ) ) );
 				for (bi in 0...(nBushes + 1)) {
 					var bt = bi / nBushes;
 					var bp = GeomUtils.interpolate( v0, v1, bt );
 					var jx = (Random.float() - 0.5) * 0.28;
 					var jy = (Random.float() - 0.5) * 0.28;
-					hedges.push( {p: new Point( bp.x + jx, bp.y + jy ), r: 0.34 + Random.float() * 0.32, isOrchard: false} );
+					if (Random.bool( 0.85 ))
+						hedges.push( {p: new Point( bp.x + jx, bp.y + jy ), r: 0.38 + Random.float() * 0.34 + (Random.bool( 0.08 ) ? 0.35 : 0.0), isOrchard: false} );
 				}
 			}
 
-			// Dense parallel furrow / crop rows (or dense orchard/vineyard dot-rows) inside every field
-			var inset = fp.shrinkEq( 0.38 );
-			if (inset == null || inset.length < 3 || Math.abs( inset.square ) < 3.0) continue;
-
-			var fAng = Ward.longestEdgeAngle( inset ) + (pi % 2 == 0 ? 0.0 : Math.PI * 0.5);
-			var fu = new Point( Math.cos( fAng ), Math.sin( fAng ) );
-			var fn = new Point( -fu.y, fu.x );
-			var fc = inset.centroid;
-			var bds = inset.getBounds();
-			var span = Math.max( bds.width, bds.height );
-
-			if (tint == 3 || tint == 5) {
-				// Dense orchard / vineyard rows inside field
-				var stepU = tint == 3 ? 1.35 : 0.95;
-				var stepN = tint == 3 ? 1.35 : 1.15;
-				var halfU = Std.int( Math.min( 10, span / stepU ) );
-				var halfN = Std.int( Math.min( 10, span / stepN ) );
-				for (iu in -halfU...(halfU + 1)) {
-					for (jn in -halfN...(halfN + 1)) {
-						var tp = fc.add( fu.scale( iu * stepU ) ).add( fn.scale( jn * stepN ) );
-						if (Building.pointInPolygon( tp, inset ))
-							hedges.push( {p: tp, r: tint == 3 ? (0.34 + Random.float() * 0.14) : 0.24, isOrchard: true} );
-					}
-				}
-			} else {
-				// Dense hand-drawn parallel plow/crop furrow lines across all soil, wheat & pasture fields
-				var spacing = tint == 0 ? 0.52 : (tint == 1 ? 0.62 : 0.72);
-				var halfN = Std.int( Math.min( 22, span / spacing ) );
-				for (k in -halfN...(halfN + 1)) {
-					var p0 = fc.add( fn.scale( k * spacing ) ).subtract( fu.scale( span ) );
-					var p1 = fc.add( fn.scale( k * spacing ) ).add( fu.scale( span ) );
-					var seg = Building.clipSegment( p0, p1, inset, null, 0.04 );
-					if (seg != null && seg.length >= 0.8)
-						furrows.push( {a: seg.start, b: seg.end} );
-				}
-			}
 		}
+	}
+
+	// Chaikin corner cutting: every corner replaced by two points a quarter along its edges
+	static function roundCorners( p:Polygon ):Polygon {
+		var out:Array<Point> = [];
+		var n = p.length;
+		for (i in 0...n) {
+			var a = p[i], b = p[(i + 1) % n];
+			var l = Point.distance( a, b );
+			var t = l > 0 ? Math.min( 0.25, 1.6 / l ) : 0.25;
+			out.push( GeomUtils.interpolate( a, b, t ) );
+			out.push( GeomUtils.interpolate( a, b, 1 - t ) );
+		}
+		return new Polygon( out );
 	}
 
 	override public inline function getLabel() return "Farm";

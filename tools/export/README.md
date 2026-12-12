@@ -28,6 +28,7 @@ Leave out `--out` to print to stdout. Settings left out are chosen at random by 
 | `citadel`, `plaza`, `walls`, `inner_wall`, `coast`, `river` | 1 or 0 |
 | `coast_dir` | compass bearing in degrees (0 = north, 90 = east) from the town to the sea |
 | `river_dir` | compass bearing the river flows towards. With a coast it always flows into the sea |
+| `crops` | what the farms grow: `"Winter rye:10,oats:5,Hops:2"` on the command line, or an object `{"Winter rye": 10}` in a job. Names are those of the world's crop table (or the ids in `building/Crops.hx`); weights are relative. Without it a lowland temperate mix is used |
 
 The sea and river are laid out before the walls and streets, so these set where they are, not a rotation afterwards.
 
@@ -48,13 +49,13 @@ A `FeatureCollection` with the town centre at (0, 0), y pointing north, and unit
 
 | id | contents |
 |---|---|
-| `values` | settings used, city `name`, `roadWidth`, `towerRadius`, `wallThickness`, `riverWidth`, `cityRadius` |
+| `values` | settings used, city `name`, `roadWidth`, `towerRadius`, `wallThickness`, `riverWidth`, `cityRadius`, `features` (rare features this town rolled: `harbor_island` 25% of coastal towns, `armory_hill` 20%, `grand_cathedral` 15%, `war_ruins` 18%, `lighthouse` 30% of coastal towns) |
 | `districts` | every district: `name`, `label` (type, e.g. Market), `ward` (class), `withinCity`, `withinWalls`, `core`, `plaza`, `citadel`, `index` |
-| `houses` | every building: `district`, `ward`, `kind` (rect, l, u, t, annex, octagon, courtyard), `height` (1–3), `roof` (plain, terracotta, timber, slate), courtyard as a hole, `ridges`, `hips` |
+| `houses` | every building: `district`, `ward`, `kind` (rect, corner, l, u, t, annex, octagon, courtyard), `state` (sound, shabby, ruined), `height` (1–3), `roof` (plain, terracotta, timber, slate), courtyard as a hole, `ridges`, `hips` |
 | `structures` | what castles, churches, markets, abbeys, parks, colleges, cemeteries and arenas are drawn from: `kind` (keep, castle_part, church, market_feature, abbey, tree, college, headstone, arena) |
 | `landmarks` | each landmark's footprint, `name`, `district` |
 | `landmarkParts` | landmark parts: `landmark`, `role` (RoofStone, RoofSlate, RoofTerracotta, RoofTimber, RoofCanvas, Water, Garden, Yard, DarkFeature, line), `stepped`, `ridge`, `strokeWidth` |
-| `details` | `kind`: field (`tint`), hedgerow, lawn, garth, garth_tree, cemetery, garden, pier, vat, tent, arena_floor |
+| `details` | `kind`: field (`crop` id, `cropName` from the world's crop table, `rowAngle`, `tint`), hedgerow, contour (`level`, armory hill), fort_wall, fort_gate, path, cloister_garth, lawn, garth, garth_tree, cemetery, garden, pier, vat, tent, arena_floor |
 | `yards` | yard details (wells, stalls, paving, trees, copses...): polygons, lines and points with `role` (named as the map colours them), `roleId`, `alpha`, `radius`, `theme` |
 | `roads` | main streets and roads out through the gates, with `name` |
 | `walls`, `wallParts` | wall outlines (`kind`: outer, inner, castle) and each stretch with `standing` (false where the inner wall is demolished) |
@@ -63,6 +64,8 @@ A `FeatureCollection` with the town centre at (0, 0), y pointing north, and unit
 | `labels` | text the map shows: `kind` city, district (`priority`), gate, street (`angle`), landmark |
 | `water`, `coast`, `ships`, `waterGates` | sea, the shoreline the land was cut along, moored ships (`angle`), river gates in the walls (LineStrings with `standing` and `wall`: outer, inner or castle) |
 | `riverbed` | the river's water surface between its banks, as cut out of the land |
+| `blocks` | built-up blocks; the ground between them in town is streets and alleys |
+| `lighthouses` | the lighthouse, if the town has one |
 
 ### Watabou-compatible summary
 

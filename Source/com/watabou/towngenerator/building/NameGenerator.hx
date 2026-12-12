@@ -158,6 +158,8 @@ class NameGenerator {
 				["The Academy", "Collegium", root + " College", "Scholars' Quad", "Lyceum"].random();
 			case ArenaWard:
 				["The Arena", "Amphitheater", "Tourney Field", root + " Ring", "Grand Circus"].random();
+			case ArmoryHill:
+				[root + " Arsenal", "Armory Hill", root + " Fort", "Powder Hill", root + " Redoubt"].random();
 			case HarborWard:
 				[root + " Harbor", root + " Quays", "Old Docks", "Port Ward", root + " Anchorage"].random();
 			default:

@@ -56,6 +56,16 @@ class Model {
 	private var coastAngle		: Float;
 	private var riverAngle		: Null<Float>;
 	public var harborIsland		: Null<Patch>;
+	// Rare features this town rolled: harbor_island, armory_hill, grand_cathedral, war_ruins, lighthouse
+	public var features			: Array<String> = [];
+	public var grandCathedral	: Bool = false;
+	public var armoryHill		: Null<Patch>;
+	// Direction (angle from the centre) and half-width of the quarter hit hardest in a past siege
+	public var warSector		: Null<{angle:Float, spread:Float}>;
+	public var lighthouse		: Null<Point>;
+	// What the farms grow: crop ids from Crops with weights. Set before build() to match the region.
+	public static var cropMixOverride	: Null<Array<{id:String, w:Float}>> = null;
+	public var cropMix			: Array<{id:String, w:Float}>;
 
 	public static var WARDS:Array<Class<Ward>> = [
 		CraftsmenWard, CraftsmenWard, MerchantWard, CraftsmenWard, CraftsmenWard, Cathedral,
@@ -106,6 +116,8 @@ class Model {
 	public var riverbed		: Array<Patch>;
 	// Shoreline between sea and land, as polylines
 	public var coastline	: Array<Array<Point>>;
+	// River banks (river water against land), as polylines
+	public var riverBanks	: Array<Array<Point>> = [];
 	// Wall stretches that cross the river
 	public var waterGates	: Array<{wall:CurtainWall, a:Point, b:Point, standing:Bool}>;
 	public var ships		: Array<{p:Point, ang:Float}>;
@@ -138,6 +150,7 @@ class Model {
 		var randomAngle	= Random.float() * 2 * Math.PI;
 		coastAngle		= coastAngleOpt != null ? coastAngleOpt : randomAngle;
 		riverAngle		= riverAngleOpt;
+		cropMix			= cropMixOverride != null && cropMixOverride.length > 0 ? cropMixOverride : Crops.DEFAULT_MIX;
 
 		do try {
 			build();
@@ -182,7 +195,17 @@ class Model {
 		buildBridges();
 		findWaterGates();
 		createWards();
+		grandCathedral = Random.bool( 0.15 );
 		buildGeometry();
+		addWarDamage();
+		placeLighthouse();
+		features = [];
+		if (harborIsland != null) features.push( "harbor_island" );
+		if (armoryHill != null) features.push( "armory_hill" );
+		if (grandCathedral && patches.some( function( p ) return p.ward != null && Std.isOfType( p.ward, Cathedral ) && cast( p.ward, Cathedral ).grand ))
+			features.push( "grand_cathedral" );
+		if (warSector != null) features.push( "war_ruins" );
+		if (lighthouse != null) features.push( "lighthouse" );
 		ships = findMooredShips();
 		generateNames();
 	}
@@ -746,6 +769,26 @@ class Model {
 			}
 		}
 
+		// 20%: a fortified armory on a hill just outside town
+		armoryHill = null;
+		if (Random.bool( 0.20 )) {
+			var hillCands = patches.filter( function( p:Patch ) {
+				if (p.ward != null || p.withinCity || p.withinWater || riverbed.indexOf( p ) != -1) return false;
+				if (p.shape.compactness < 0.55) return false;
+				var area = Math.abs( p.shape.square );
+				if (area < 250 || area > 2500) return false;
+				// next to town, but not crossed by the river or touching the sea
+				var nb = getNeighbours( p );
+				return nb.some( function( n:Patch ) return n.withinCity ) && !nb.some( function( n:Patch ) return n.withinWater );
+			} );
+			if (hillCands.length > 0) {
+				// the nearest good hill, so the fort overlooks the town
+				var hill = hillCands.min( function( p:Patch ) return p.shape.centroid.length / p.shape.compactness );
+				hill.ward = new ArmoryHill( this, hill );
+				armoryHill = hill;
+			}
+		}
+
 		// Calculating radius and processing countryside
 		cityRadius = 0;
 		for (patch in patches)
@@ -1143,9 +1186,16 @@ class Model {
 
 	// The shore: edges between the sea and the land, joined into lines
 	private function findCoastline():Void {
-		coastline = [];
+		coastline = shoreLines( waterbody );
+		riverBanks = shoreLines( riverbed );
+	}
+
+	// Edges of the given water pieces that face land, chained into lines
+	private function shoreLines( water:Array<Patch> ):Array<Array<Point>> {
+		var lines:Array<Array<Point>> = [];
+		if (water == null) return lines;
 		var landDir = new Map<Point, Array<Point>>();
-		for (p in patches) if (!p.withinWater)
+		for (p in patches) if (!p.withinWater && (riverbed == null || riverbed.indexOf( p ) == -1))
 			p.shape.forEdge( function( a, b ) {
 				if (!landDir.exists( a )) landDir.set( a, [] );
 				landDir.get( a ).push( b );
@@ -1154,7 +1204,7 @@ class Model {
 		var segs:Array<Array<Point>> = [];
 		var next = new Map<Point, Point>();
 		var prev = new Map<Point, Point>();
-		for (w in waterbody)
+		for (w in water)
 			w.shape.forEdge( function( a, b ) {
 				if (landDir.exists( b ) && landDir.get( b ).indexOf( a ) != -1) {
 					segs.push( [a, b] );
@@ -1177,8 +1227,9 @@ class Model {
 				cur = next.get( cur );
 				l.push( cur );
 			}
-			if (l.length >= 2) coastline.push( l );
+			if (l.length >= 2) lines.push( l );
 		}
+		return lines;
 	}
 
 	// Wall stretches that cross the river: runs of wall with river water on both sides, bank to bank
@@ -1342,6 +1393,56 @@ class Model {
 				patch.ward.createGeometry();
 				patch.ward.yardDetail = YardDetail.generate( this, patch.ward );
 			}
+	}
+
+	// 18%: the town was besieged. One quarter, facing where the attack came from, is left with
+	// burnt-out shells and patched-up houses; a few scars elsewhere.
+	private function addWarDamage():Void {
+		warSector = null;
+		if (!Random.bool( 0.18 )) return;
+		var ang:Float;
+		if (gates != null && gates.length > 0) {
+			var gt = gates[Random.int( 0, gates.length )];
+			ang = Math.atan2( gt.y - center.y, gt.x - center.x );
+		} else
+			ang = Random.float() * Math.PI * 2;
+		var spread = 0.45 + Random.float() * 0.35;
+		warSector = {angle: ang, spread: spread};
+		var r0 = cityRadius > 0 ? cityRadius : 40.0;
+		for (patch in patches) {
+			if (!patch.withinCity || patch.ward == null || patch.ward.buildings == null) continue;
+			if (Std.isOfType( patch.ward, Castle )) continue;
+			for (b in patch.ward.buildings) {
+				var c = b.shape.centroid;
+				var a = Math.atan2( c.y - center.y, c.x - center.x );
+				var da = Math.abs( Math.atan2( Math.sin( a - ang ), Math.cos( a - ang ) ) );
+				// damage is worst in the sector and toward the walls
+				var hit = da < spread ? (1 - da / spread) * (0.45 + 0.55 * Math.min( 1, c.length / r0 )) : 0.0;
+				var r = Random.float();
+				if (r < hit * 0.55 + 0.02) {
+					b.state = 2;
+					b.ridges = [];
+					b.hips = [];
+				} else if (r < hit * 0.95 + 0.06)
+					b.state = 1;
+			}
+		}
+	}
+
+	// 30% of coastal towns: a lighthouse on the most seaward point of the shore
+	private function placeLighthouse():Void {
+		lighthouse = null;
+		if (coastline == null || coastline.length == 0 || !Random.bool( 0.30 )) return;
+		var dir = new Point( Math.cos( coastAngle ), Math.sin( coastAngle ) );
+		var best:Point = null;
+		var bestScore = -1e9;
+		for (l in coastline) for (p in l) {
+			var d = p.length;
+			if (d < 8 || (cityRadius > 0 && d > cityRadius * 1.6)) continue;
+			var score = p.x * dir.x + p.y * dir.y - d * 0.15;
+			if (score > bestScore) { bestScore = score; best = p; }
+		}
+		if (best != null) lighthouse = new Point( best.x, best.y );
 	}
 
 	private function generateNames():Void {

@@ -21,6 +21,7 @@ class CommonWard extends Ward {
 
 	override public function createGeometry() {
 		var block = getCityBlock();
+		blocks = [];
 		var effMinSq = if (patch.isCore) minSq * 0.65 else if (model.innerWall != null) minSq * 1.15 else minSq;
 		var effEmpty = patch.isCore ? emptyProb * 0.5 : emptyProb;
 		var effAlley = patch.isCore ? Ward.ALLEY * 0.65 : Ward.ALLEY;
@@ -29,7 +30,7 @@ class CommonWard extends Ward {
 		var key = fullName.substr( fullName.lastIndexOf( "." ) + 1 );
 		var heroBounds = spawnHeroStructures( block, key );
 
-		geometry = Ward.createStreetBuildings( block, effMinSq, gridChaos, sizeChaos, effEmpty, effAlley, model, heroBounds );
+		geometry = Ward.createStreetBuildings( block, effMinSq, gridChaos, sizeChaos, effEmpty, effAlley, model, heroBounds, blocks, 3 );
 
 		if (!model.isEnclosed( patch ))
 			filterOutskirts();

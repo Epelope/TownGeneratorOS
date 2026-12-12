@@ -8,6 +8,7 @@ import com.watabou.towngenerator.building.CurtainWall;
 import com.watabou.towngenerator.building.HeroStructure;
 import com.watabou.towngenerator.mapping.Brush;
 import com.watabou.towngenerator.mapping.CityMap;
+import com.watabou.towngenerator.building.Crops;
 import com.watabou.towngenerator.wards.*;
 
 /**
@@ -129,6 +130,28 @@ class TownExport {
 		return Math.atan2( -Math.cos( r ), Math.sin( r ) );
 	}
 
+	// "crops": {"Winter wheat": 30, "rye": 12} or "wheat_w:30,rye:12" (ids or names from the
+	// world's crop table). Unknown names are reported and skipped.
+	static function cropMix( job:Dynamic ):Null<Array<{id:String, w:Float}>> {
+		var v:Dynamic = Reflect.field( job, "crops" );
+		if (v == null) return null;
+		var pairs:Array<{k:String, w:Float}> = [];
+		if (Std.isOfType( v, String )) {
+			for (part in (v:String).split( "," )) {
+				var kv = part.split( ":" );
+				if (kv[0] != "") pairs.push( {k: StringTools.trim( kv[0] ), w: kv.length > 1 ? Std.parseFloat( kv[1] ) : 1.0} );
+			}
+		} else
+			for (k in Reflect.fields( v )) pairs.push( {k: k, w: Std.parseFloat( Std.string( Reflect.field( v, k ) ) )} );
+		var mix = [];
+		for (p in pairs) {
+			var c = Crops.find( p.k );
+			if (c == null) { trace( 'Unknown crop "${p.k}" skipped' ); continue; }
+			if (!Math.isNaN( p.w ) && p.w > 0) mix.push( {id: c.id, w: p.w} );
+		}
+		return mix.length > 0 ? mix : null;
+	}
+
 	static function wardType( w:Ward ):String return Type.getClassName( Type.getClass( w ) ).split( "." ).pop();
 
 	public static function exportTown( job:Dynamic ):String {
@@ -137,6 +160,7 @@ class TownExport {
 		if (size > 40) size = 40;
 		var seed = num( job, "seed", 1 );
 
+		Model.cropMixOverride = cropMix( job );
 		var model = new Model( size, seed,
 			flag( job, "citadel" ), flag( job, "plaza" ), flag( job, "walls" ),
 			flag( job, "coast" ), flag( job, "river" ), flag( job, "inner_wall" ),
@@ -158,7 +182,9 @@ class TownExport {
 			size: size, seed: seed,
 			citadel: model.citadelNeeded, plaza: model.plazaNeeded, walls: model.wallsNeeded,
 			inner_wall: model.innerWallNeeded, coast: model.coastNeeded, river: model.riverNeeded,
-			cityRadius: model.cityRadius * S
+			cityRadius: model.cityRadius * S,
+			// rare features this town rolled
+			features: model.features
 		} );
 
 		// ---------- districts (one per generator patch that has a ward) ----------
@@ -261,6 +287,7 @@ class TownExport {
 		var squares:Array<Polygon> = [];
 		var greens:Array<Polygon> = [];
 		var fields:Array<Polygon> = [];
+		var blocks:Array<Polygon> = [];
 		var trees:Array<Point> = [];
 
 		function detail( geom:Dynamic, kind:String, w:Ward ):Void {
@@ -300,7 +327,7 @@ class TownExport {
 				houses.push( {
 					type: "Polygon", coordinates: rings,
 					district: di, ward: type,
-					kind: b.kind, height: b.heightTier, roof: b.roofTint >= 0 && b.roofTint < ROOF.length ? ROOF[b.roofTint] : "plain", roofId: b.roofTint,
+					kind: b.kind, state: ["sound", "shabby", "ruined"][b.state], height: b.heightTier, roof: b.roofTint >= 0 && b.roofTint < ROOF.length ? ROOF[b.roofTint] : "plain", roofId: b.roofTint,
 					ridges: [for (s in b.ridges) [xy( s.start ), xy( s.end )]],
 					hips: [for (s in b.hips) [xy( s.start ), xy( s.end )]]
 				} );
@@ -355,15 +382,34 @@ class TownExport {
 				var cw:CemeteryWard = cast w;
 				if (cw.enclosure != null) { detail( polyGeom( cw.enclosure ), "cemetery", w ); greens.push( cw.enclosure ); }
 			}
+			if (w.blocks != null) for (b in w.blocks) blocks.push( b );
 			if (Std.isOfType( w, Farm )) {
 				var fw:Farm = cast w;
 				if (fw.fields != null) for (f in fw.fields) {
 					var fg = polyGeom( f.shape );
 					fg.tint = f.tint;
+					fg.crop = f.crop;
+					fg.cropName = Crops.get( f.crop ).name;
+					fg.rowAngle = f.angle;
 					detail( fg, "field", w );
 					fields.push( f.shape );
 				}
 				if (fw.hedgerows != null) for (h in fw.hedgerows) detail( line( [h.a, h.b], 0 ), "hedgerow", w );
+			}
+			if (Std.isOfType( w, ArmoryHill )) {
+				var ah:ArmoryHill = cast w;
+				for (k in 0...ah.contours.length) {
+					var cg = polyGeom( ah.contours[k] );
+					cg.level = k + 1;
+					detail( cg, "contour", w );
+				}
+				if (ah.curtain != null) detail( polyGeom( ah.curtain ), "fort_wall", w );
+				if (ah.path.length >= 2) detail( line( ah.path, 0.8 * S ), "path", w );
+				if (ah.gate != null) detail( {type: "Point", coordinates: xy( ah.gate )}, "fort_gate", w );
+			}
+			if (Std.isOfType( w, Cathedral )) {
+				var cw:Cathedral = cast w;
+				if (cw.garth != null) { detail( polyGeom( cw.garth ), "cloister_garth", w ); greens.push( cw.garth ); }
 			}
 			if (Std.isOfType( w, HarborWard )) {
 				var hw:HarborWard = cast w;
@@ -450,6 +496,8 @@ class TownExport {
 		feats.push( multiPolyFeature( "squares", squares ) );
 		feats.push( multiPolyFeature( "greens", greens ) );
 		feats.push( multiPolyFeature( "fields", fields ) );
+		// Built-up blocks; the ground between them in town is streets and alleys
+		feats.push( multiPolyFeature( "blocks", blocks ) );
 		feats.push( {type: "MultiPoint", id: "trees", coordinates: [for (t in trees) xy( t )]} );
 		feats.push( collection( "districts", districts ) );
 		var water:Array<Polygon> = [];
@@ -470,6 +518,7 @@ class TownExport {
 		feats.push( collection( "labels", labels ) );
 		feats.push( collection( "coast", coast ) );
 		feats.push( collection( "ships", ships ) );
+		feats.push( collection( "lighthouses", model.lighthouse != null ? [{type: "Point", coordinates: xy( model.lighthouse )}] : [] ) );
 		feats.push( collection( "waterGates", waterGates ) );
 
 		return haxe.Json.stringify( { type: "FeatureCollection", features: feats } );

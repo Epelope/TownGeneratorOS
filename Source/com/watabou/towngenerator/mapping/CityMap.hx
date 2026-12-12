@@ -20,6 +20,7 @@ import com.watabou.towngenerator.wards.*;
 import com.watabou.towngenerator.building.CurtainWall;
 import com.watabou.towngenerator.building.HeroStructure;
 import com.watabou.towngenerator.building.Model;
+import com.watabou.towngenerator.building.Crops;
 
 using com.watabou.utils.ArrayExtender;
 using com.watabou.utils.GraphicsExtender;
@@ -49,63 +50,139 @@ class CityMap extends Sprite {
 
 		var model = Model.instance;
 
-		for (road in model.roads) {
-			var roadView = new Shape();
-			drawRoad( roadView.graphics, road );
-			addChild( roadView );
-		}
 
 		// Ground-level ward fills (paved streets, farm patchwork, park lawns, cemetery grounds) sit beneath the river/sea layer
 		var groundLayer = new Shape();
 		for (patch in model.patches) {
 			if (patch.withinWater || patch.ward == null) continue;
 			if (patch.withinCity) {
-				var streetTint = (patch.withinWalls && !Std.isOfType( patch.ward, Slum )) ?
-					blendColor( palette.paper, 0xe8e1d3, 0.48 ) :
-					blendColor( palette.paper, 0x9b866d, 0.24 );
-				brush.setFill( groundLayer.graphics, streetTint, 0.60 );
-				brush.noStroke( groundLayer.graphics );
+				// Everything in a built-up cell that isn't a block is street, lane or alley
+				var paved = (patch.withinWalls || (model.wall == null && patch.shape.centroid.length < model.cityRadius * 0.6)) && !Std.isOfType( patch.ward, Slum );
+				var g0 = groundLayer.graphics;
+				brush.noStroke( g0 );
+				brush.setFill( g0, paved ? STREET_PAVED : STREET_DIRT, 1.0 );
+				g0.drawPolygon( patch.shape );
+				g0.endFill();
+
+				var lots = patch.ward.blocks != null && patch.ward.blocks.length > 0 ? patch.ward.blocks :
+					(patch.ward.cityBlock != null && !Std.isOfType( patch.ward, Market ) && !Std.isOfType( patch.ward, Park ) ? [patch.ward.cityBlock] : []);
+				if (lots.length > 0) {
+					// Block interiors are yards and gardens behind the houses; in the suburbs, crofts
+					// growing vegetables, fruit and hay
+					var yard = Crops.get( "yard" );
+					var crofts = ["cabbage", "onion", "greens", "berry", "apple", "hay", "potato", "plum"];
+					for (lot in lots) {
+						var c = lot.centroid;
+						var h = Math.abs( Math.sin( c.x * 12.9898 + c.y * 78.233 ) * 43758.5453 ) % 1.0;
+						// A block nobody lives on outside the town's closed streets is farmed: a croft or orchard.
+						// Blocks with houses keep their yards and kitchen gardens.
+						var suburb = !(patch.withinWalls || (model.wall == null && model.isEnclosed( patch )));
+						var crop = suburb ? Crops.get( crofts[Std.int( h * crofts.length )] ) : yard;
+						g0.lineStyle( Brush.THIN_STROKE * 1.2, CURB, 0.55, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+						g0.beginBitmapFill( CropTextures.get( crop ), CropTextures.matrix( Ward.longestEdgeAngle( lot ), c.x, c.y ), true, true );
+						drawRoundedPolygon( g0, lot, 0.6 );
+						g0.endFill();
+						if (suburb && patch.ward.geometry != null) {
+							// each house in the outskirts has its own small yard among the crofts
+							brush.noStroke( g0 );
+							g0.beginBitmapFill( CropTextures.get( yard ), CropTextures.matrix( 0, c.x, c.y ), true, true );
+							for (bp in patch.ward.geometry) {
+								var bc = bp.centroid;
+								if (!pointInPoly( bc, lot )) continue;
+								drawRoundedPolygon( g0, new Polygon( [for (v in bp) new Point( bc.x + (v.x - bc.x) * 1.9, bc.y + (v.y - bc.y) * 1.9 )] ), 0.8 );
+							}
+							g0.endFill();
+						}
+						if (!suburb && !paved) {
+							// Poor quarters: trodden, bare yards
+							brush.noStroke( g0 );
+							g0.beginFill( BLOCK_GROUND_POOR, 0.45 );
+							drawRoundedPolygon( g0, lot, 0.6 );
+							g0.endFill();
+						}
+					}
+				}
+			}
+			if (!patch.withinCity && !Std.isOfType( patch.ward, Farm )) {
+				// Open country around cemeteries, woods and empty cells: rough grazing
+				var wild = Crops.get( "common" );
+				var c = patch.shape.centroid;
+				groundLayer.graphics.beginBitmapFill( CropTextures.get( wild ), CropTextures.matrix( 0.3, c.x, c.y ), true, true );
 				groundLayer.graphics.drawPolygon( patch.shape );
 				groundLayer.graphics.endFill();
 			}
+			if (Std.isOfType( patch.ward, ArmoryHill )) {
+				var hill:ArmoryHill = cast patch.ward;
+				var gh = groundLayer.graphics;
+				// Each contour up lighter, lit from the north-west; brown contour lines; slope strokes
+				for (k in 0...hill.contours.length) {
+					var t = (k + 1) / hill.contours.length;
+					brush.noStroke( gh );
+					gh.beginFill( blendColor( 0x7d8a52, 0xd9d4a0, t * 0.75 ), 0.55 );
+					drawSmoothClosedCurve( gh, hill.contours[k], new Point( 0, 0 ) );
+					gh.endFill();
+					gh.beginFill( 0x3c3a22, 0.10 );
+					drawSmoothClosedCurve( gh, hill.contours[k], new Point( 0.9, 0.9 ) );
+					gh.endFill();
+				}
+				for (k in 0...hill.contours.length) {
+					gh.lineStyle( 0.28, 0x6b5a3a, 0.6, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+					drawSmoothClosedCurve( gh, hill.contours[k], new Point( 0, 0 ) );
+				}
+				gh.lineStyle( 0.22, 0x5a4a2e, 0.55, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+				for (h in hill.hachures) {
+					gh.moveToPoint( h.a );
+					gh.lineToPoint( h.b );
+				}
+				gh.lineStyle();
+			}
 			if (Std.isOfType( patch.ward, Farm )) {
 				var fm:Farm = cast patch.ward;
+				var gf = groundLayer.graphics;
+				// Hedgerow bands first: the fields sit on them, so only the gaps between fields show green
+				if (fm.hedgerows != null && fm.hedgerows.length > 0) {
+					gf.lineStyle( 1.9, HEDGE_DARK, 0.95, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+					for (hr in fm.hedgerows) {
+						gf.moveToPoint( hr.a );
+						gf.lineToPoint( hr.b );
+					}
+					gf.lineStyle();
+				}
+				if (fm.yard != null) {
+					var yc = Crops.get( "hay" );
+					gf.beginBitmapFill( CropTextures.get( yc ), CropTextures.matrix( 0, 0, 0 ), true, true );
+					gf.drawPolygon( fm.yard );
+					gf.endFill();
+					gf.beginFill( 0xe8dcb0, 0.25 );
+					gf.drawPolygon( fm.yard );
+					gf.endFill();
+				}
 				if (fm.fields != null) {
 					for (f in fm.fields) {
-						var fColor = switch (f.tint) {
-							case 0: 0x735e41;	// rich dark tilled earth
-							case 1: 0xb59a4c;	// golden wheat/barley
-							case 2: 0x6d7a4a;	// olive/moss pasture
-							case 3: 0x8fa37a;	// pale sage orchard
-							case 4: 0x9e8d62;	// straw/harvested field
-							default: 0x847680;	// subtle heather/lavender crop
-						};
-						brush.setFill( groundLayer.graphics, fColor, 0.56 );
-						brush.setStroke( groundLayer.graphics, 0x3b4d2b, Brush.THIN_STROKE * 1.1, false, 0.45 );
-						groundLayer.graphics.drawPolygon( f.shape );
-						groundLayer.graphics.endFill();
+						var crop = Crops.get( f.crop );
+						var c = f.shape.centroid;
+						// Shift each field's texture so neighbouring fields don't line up
+						var shift = (Math.sin( c.x * 12.9898 + c.y * 78.233 ) * 43758.5453) % 1.0;
+						gf.lineStyle( Brush.THIN_STROKE * 1.2, blendColor( crop.base, 0x1e2414, 0.55 ), 0.55, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+						gf.beginBitmapFill( CropTextures.get( crop ), CropTextures.matrix( f.angle, c.x + shift * 7, c.y - shift * 5 ), true, true );
+						gf.drawPolygon( f.shape );
+						gf.endFill();
+						gf.lineStyle();
 					}
 				}
-				if (fm.furrows != null && fm.furrows.length > 0) {
-					brush.setStroke( groundLayer.graphics, 0x3b3022, Brush.THIN_STROKE * 0.72, false, 0.34 );
-					for (fw in fm.furrows) {
-						groundLayer.graphics.moveToPoint( fw.a );
-						groundLayer.graphics.lineToPoint( fw.b );
-					}
-				}
-				if (fm.hedgerows != null && fm.hedgerows.length > 0) {
-					brush.setStroke( groundLayer.graphics, 0x455c33, Brush.NORMAL_STROKE * 1.65, false, 0.72 );
-					for (hr in fm.hedgerows) {
-						groundLayer.graphics.moveToPoint( hr.a );
-						groundLayer.graphics.lineToPoint( hr.b );
-					}
-				}
+				// Bushes and hedgerow trees on top of the bands
 				if (fm.hedges != null && fm.hedges.length > 0) {
 					for (hg in fm.hedges) {
-						var hFill = hg.isOrchard ? 0x5c7544 : 0x4b6337;
-						brush.setColor( groundLayer.graphics, hFill, 0x26331c, Brush.THIN_STROKE * 0.75, false, 0.88 );
-						groundLayer.graphics.drawCircle( hg.p.x, hg.p.y, hg.r );
-						groundLayer.graphics.endFill();
+						brush.noStroke( gf );
+						gf.beginFill( 0x1c2a18, 0.35 );
+						gf.drawCircle( hg.p.x + hg.r * 0.25, hg.p.y + hg.r * 0.25, hg.r );
+						gf.endFill();
+						gf.beginFill( HEDGE_MID, 0.95 );
+						gf.drawCircle( hg.p.x, hg.p.y, hg.r );
+						gf.endFill();
+						gf.beginFill( HEDGE_LIGHT, 0.75 );
+						gf.drawCircle( hg.p.x - hg.r * 0.28, hg.p.y - hg.r * 0.28, hg.r * 0.5 );
+						gf.endFill();
 					}
 				}
 			} else if (Std.isOfType( patch.ward, Park )) {
@@ -136,9 +213,22 @@ class CityMap extends Sprite {
 		}
 		addChild( groundLayer );
 
-		var waterLayer = new Shape();
-		drawWater( waterLayer.graphics, model );
-		addChild( waterLayer );
+		// Roads out of town and the main streets, above the fields so nothing hides them
+		var roadLayer = new Shape();
+		for (road in model.roads)
+			drawRoad( roadLayer.graphics, road );
+		addChild( roadLayer );
+
+		addChild( buildWater( model ) );
+		var shipLayer = new Shape();
+		drawMooredShips( shipLayer.graphics, model,
+			model.waterbody != null && model.waterbody.length > 0, model.river != null && model.river.length >= 2 );
+		addChild( shipLayer );
+		if (model.lighthouse != null) {
+			var lh = new Shape();
+			drawLighthouse( lh.graphics, model.lighthouse );
+			addChild( lh );
+		}
 
 		if (model.bridges != null && model.bridges.length > 0) {
 			var bridgeLayer = new Shape();
@@ -160,7 +250,64 @@ class CityMap extends Sprite {
 				case Castle:
 					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, Brush.NORMAL_STROKE * 2 );
 				case Cathedral:
-					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, Brush.NORMAL_STROKE );
+					var cat:Cathedral = cast patch.ward;
+					if (cat.garth != null) {
+						brush.noStroke( g );
+						g.beginFill( 0x8fa060, 1.0 );
+						g.drawPolygon( cat.garth );
+						g.endFill();
+						// a cross of paths and a well in the garth
+						var gc = cat.garth.centroid;
+						g.lineStyle( 0.35, 0xd8cdb0, 1.0 );
+						for (i in 0...2) {
+							var a = cat.garth[i], b = cat.garth[i + 1];
+							var m = GeomUtils.interpolate( a, b, 0.5 );
+							g.moveToPoint( m );
+							g.lineTo( gc.x * 2 - m.x, gc.y * 2 - m.y );
+						}
+						g.lineStyle();
+						brush.setColor( g, 0x6f8fa0, palette.dark, Brush.THIN_STROKE );
+						g.drawCircle( gc.x, gc.y, 0.45 );
+						g.endFill();
+					}
+					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, cat.grand ? Brush.NORMAL_STROKE * 1.1 : Brush.NORMAL_STROKE );
+				case ArmoryHill:
+					var hill:ArmoryHill = cast patch.ward;
+					if (hill.path.length >= 2) {
+						g.lineStyle( 1.3, 0x8a7a58, 1.0, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+						g.drawPolyline( hill.path );
+						g.lineStyle( 0.8, STREET_DIRT, 1.0, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+						g.drawPolyline( hill.path );
+						g.lineStyle();
+					}
+					if (hill.curtain != null) {
+						// glacis, then the stone rampart
+						g.lineStyle( 3.2, 0xcfc7a0, 0.85, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+						g.drawPolygon( hill.curtain );
+						g.lineStyle();
+						brush.setShadow( g, 0.25 );
+						drawOffsetPolygon( g, hill.curtain, new Point( 0.6, 0.6 ) );
+						g.endFill();
+						g.lineStyle( Brush.THICK_STROKE * 0.9, palette.dark, 1.0, false, null, CapsStyle.ROUND, JointStyle.MITER );
+						g.beginFill( blendColor( palette.paper, 0x8a8070, 0.45 ) );
+						g.drawPolygon( hill.curtain );
+						g.endFill();
+						g.lineStyle( Brush.THICK_STROKE * 0.45, blendColor( palette.light, 0xb0a890, 0.5 ), 1.0, false, null, CapsStyle.ROUND, JointStyle.MITER );
+						g.drawPolygon( hill.curtain );
+						g.lineStyle();
+						// parade ground
+						brush.noStroke( g );
+						g.beginFill( 0xc9b994, 1.0 );
+						var cc = hill.curtain.centroid;
+						g.drawPolygon( new Polygon( [for (v in hill.curtain) new Point( cc.x + (v.x - cc.x) * 0.84, cc.y + (v.y - cc.y) * 0.84 )] ) );
+						g.endFill();
+					}
+					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, Brush.NORMAL_STROKE * 1.3 );
+					if (hill.gate != null) {
+						brush.setColor( g, palette.medium, palette.dark, Brush.THIN_STROKE );
+						g.drawCircle( hill.gate.x, hill.gate.y, 0.7 );
+						g.endFill();
+					}
 				case Market:
 					brush.setColor( g, palette.light, palette.dark );
 					for (building in patch.ward.geometry)
@@ -303,70 +450,239 @@ class CityMap extends Sprite {
 		return {rawVerts: n, perturbedVerts: n, lines: lines};
 	}
 
-	private function drawWater( g:Graphics, model:Model ):Void {
-		var hasSea = model.waterbody != null && model.waterbody.length > 0;
-		var hasRiver = model.river != null && model.river.length >= 2;
+	// Sea and river colours, deep to shallow, as on a painted coastal map
+	static inline var SEA_DEEP		= 0x1d5a86;
+	static inline var SEA_MID		= 0x2479a3;
+	static inline var SEA_TEAL		= 0x2f9db3;
+	static inline var SEA_TURQ		= 0x4cc0c0;
+	static inline var SEA_SHALLOW	= 0x86d8cb;
+	static inline var FOAM			= 0xeaf7f1;
+	static inline var BEACH			= 0xdcc792;
+	static inline var RIVER_DEEP	= 0x23789a;
+	static inline var RIVER_BANK	= 0x9a8a62;
 
-		var sandyShore = blendColor( palette.paper, 0xb8aa8e, 0.45 );
-		var shallowWater = blendColor( palette.water, 0xc9dce3, 0.42 );
-		var deepWater = blendColor( palette.water, 0x5c7c8f, 0.28 );
+	static var waterTile:openfl.display.BitmapData;
 
-		// Build deterministic jittered coastline polylines so sea cliffs/beaches curve organically
-		var coastLines = computeCoastPolylines( model ).lines;
+	// Rippled deep-water texture, seamless
+	static function getWaterTile():openfl.display.BitmapData {
+		if (waterTile != null) return waterTile;
+		var T = 256;
+		var bmp = new openfl.display.BitmapData( T, T, false, SEA_DEEP );
+		var noise = new openfl.display.BitmapData( T, T, false, 0x808080 );
+		noise.perlinNoise( 96, 40, 4, 17, true, true, 7, true );
+		bmp.draw( noise, null, new openfl.geom.ColorTransform( 1, 1, 1, 0.30 ), openfl.display.BlendMode.OVERLAY );
+		noise.perlinNoise( 24, 10, 2, 91, true, true, 7, true );
+		bmp.draw( noise, null, new openfl.geom.ColorTransform( 1, 1, 1, 0.16 ), openfl.display.BlendMode.OVERLAY );
+		noise.dispose();
+		return waterTile = bmp;
+	}
 
-		// 1. Outer sandy/rocky shore bank beneath water
-		if (hasSea) {
-			g.lineStyle( Brush.NORMAL_STROKE * 10.0, sandyShore, 0.85, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			for (cl in coastLines) g.drawPolyline( cl );
+	// Chaikin smoothing of an open or closed polyline
+	static function smoothLine( l:Array<Point>, passes:Int ):Array<Point> {
+		var pts = l;
+		for (_ in 0...passes) {
+			if (pts.length < 3) return pts;
+			var closed = pts[0].equals( pts[pts.length - 1] );
+			var out = [pts[0]];
+			for (i in 0...pts.length - 1) {
+				var a = pts[i], b = pts[i + 1];
+				out.push( GeomUtils.interpolate( a, b, 0.25 ) );
+				out.push( GeomUtils.interpolate( a, b, 0.75 ) );
+			}
+			out.push( pts[pts.length - 1] );
+			if (closed) { out.shift(); out.pop(); out.push( out[0] ); }
+			pts = out;
 		}
-		if (hasRiver) {
-			g.lineStyle( model.riverWidth + Brush.NORMAL_STROKE * 9.0, sandyShore, 0.80, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			g.drawPolyline( model.river );
-		}
+		return pts;
+	}
 
-		// 2. Deep inner sea fill + shallow turquoise-slate coastal band
-		if (hasSea) {
+	// The polyline moved d toward the water; null where the side can't be told
+	static function offsetLine( l:Array<Point>, d:Float, side:Float ):Array<Point> {
+		var out:Array<Point> = [];
+		for (i in 0...l.length) {
+			var a = l[i > 0 ? i - 1 : i], b = l[i < l.length - 1 ? i + 1 : i];
+			var dx = b.x - a.x, dy = b.y - a.y;
+			var len = Math.sqrt( dx * dx + dy * dy );
+			if (len < 1e-6) continue;
+			out.push( new Point( l[i].x - dy / len * d * side, l[i].y + dx / len * d * side ) );
+		}
+		return out;
+	}
+
+	// Which side of the shore line the water is on: +1 or -1, 0 if unclear
+	static function waterSide( l:Array<Point>, model:Model ):Float {
+		var votes = 0;
+		var step = Std.int( Math.max( 1, l.length / 8 ) );
+		var i = 0;
+		while (i < l.length - 1) {
+			var a = l[i], b = l[i + 1];
+			var dx = b.x - a.x, dy = b.y - a.y;
+			var len = Math.sqrt( dx * dx + dy * dy );
+			if (len > 1e-6) {
+				var m = new Point( (a.x + b.x) / 2, (a.y + b.y) / 2 );
+				var n = new Point( -dy / len * 0.8, dx / len * 0.8 );
+				var wp = model.isWaterPoint( m.add( n ) ), wm = model.isWaterPoint( m.subtract( n ) );
+				if (wp && !wm) votes++;
+				else if (wm && !wp) votes--;
+			}
+			i += step;
+		}
+		return votes > 0 ? 1 : (votes < 0 ? -1 : 0);
+	}
+
+	static inline function hash( x:Float, y:Float ):Float {
+		var h = Math.sin( x * 12.9898 + y * 78.233 ) * 43758.5453;
+		return h - Math.floor( h );
+	}
+
+	// Broken, wavy foam line along a shore line
+	static function drawFoam( g:Graphics, l:Array<Point>, seedOff:Float, dashMin:Float, gapMax:Float ) {
+		var i = 0;
+		var k = 0;
+		while (i < l.length - 1) {
+			var r = hash( l[i].x + seedOff, l[i].y - seedOff );
+			var dashPts = Std.int( 2 + r * dashMin );
+			var gap = Std.int( 1 + hash( l[i].y + k, l[i].x + seedOff ) * gapMax );
+			g.moveTo( l[i].x, l[i].y );
+			var j = i + 1;
+			while (j <= Math.min( l.length - 1, i + dashPts )) {
+				g.lineTo( l[j].x, l[j].y );
+				j++;
+			}
+			i = j + gap;
+			k++;
+		}
+	}
+
+	// The painted water: a clipped sprite of textured deep water, shallows banded toward every
+	// shore, foam lines, wave marks on open sea, and a current down the river
+	private function buildWater( model:Model ):Sprite {
+		var sprite = new Sprite();
+		var water = (model.waterbody != null ? model.waterbody : []).concat( model.riverbed != null ? model.riverbed : [] );
+		if (water.length == 0) return sprite;
+
+		var mask = new Shape();
+		mask.graphics.beginFill( 0 );
+		for (w in water) mask.graphics.drawPolygon( w.shape );
+		mask.graphics.endFill();
+
+		var art = new Shape();
+		var g = art.graphics;
+
+		// Deep water everywhere, textured
+		var m = new openfl.geom.Matrix();
+		m.scale( 1 / 7, 1 / 7 );
+		m.rotate( 0.35 );
+		g.beginBitmapFill( getWaterTile(), m, true, true );
+		for (w in water) g.drawPolygon( w.shape );
+		g.endFill();
+
+		var sea = model.coastline != null ? model.coastline.map( function( l ) return smoothLine( l, 2 ) ) : [];
+		var banks = model.riverBanks != null ? model.riverBanks.map( function( l ) return smoothLine( l, 2 ) ) : [];
+
+		// River: a deeper channel with turquoise margins
+		if (model.riverbed != null && model.riverbed.length > 0) {
 			brush.noStroke( g );
-			brush.setFill( g, deepWater );
-			for (wp in model.waterbody)
-				g.drawPolygon( wp.shape );
+			g.beginFill( RIVER_DEEP, 0.55 );
+			for (w in model.riverbed) g.drawPolygon( w.shape );
 			g.endFill();
+		}
+		var rw = model.riverWidth;
+		// Many soft bands, so the shallows fade smoothly instead of in stripes
+		var ramp = [SEA_MID, SEA_TEAL, SEA_TURQ, SEA_SHALLOW];
+		inline function rampColor( t:Float ):Int {
+			var x = Math.min( 0.999, Math.max( 0, t ) ) * (ramp.length - 1);
+			var i = Std.int( x );
+			return blendColor( ramp[i], ramp[i + 1], x - i );
+		}
+		var nr = 10;
+		for (k in 0...nr) {
+			var t = k / (nr - 1);
+			g.lineStyle( rw * (0.78 * Math.pow( 1 - t, 1.2 ) + 0.06), rampColor( 0.2 + t * 0.8 ), 0.45, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			for (l in banks) g.drawPolyline( l );
+		}
+		g.lineStyle( rw * 0.06, RIVER_BANK, 0.85, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+		for (l in banks) g.drawPolyline( l );
 
-			// Shallow coastal shoals band along the organic coastline
-			g.lineStyle( Brush.NORMAL_STROKE * 6.5, shallowWater, 0.72, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			for (cl in coastLines) g.drawPolyline( cl );
+		var ns = 18;
+		for (k in 0...ns) {
+			var t = k / (ns - 1);
+			g.lineStyle( 52 * Math.pow( 1 - t, 1.35 ) + 3.0, rampColor( t ), k == 0 ? 0.35 : 0.42, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			for (l in sea) g.drawPolyline( l );
+		}
+		g.lineStyle( 2.4, BEACH, 1.0, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+		for (l in sea) g.drawPolyline( l );
 
-			// Crisp shoreline edge
-			g.lineStyle( Brush.NORMAL_STROKE * 2.2, palette.shore, 0.92, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			for (cl in coastLines) g.drawPolyline( cl );
+		// Foam: broken wavy lines just off the beach and on the shallows' edge
+		for (l in sea) {
+			var side = waterSide( l, model );
+			if (side == 0) continue;
+			var fine = smoothLine( l, 1 );
+			g.lineStyle( 0.45, FOAM, 0.95, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			drawFoam( g, offsetLine( fine, 1.9, side ), 0, 10, 3 );
+			g.lineStyle( 0.35, FOAM, 0.7, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			drawFoam( g, offsetLine( fine, 3.6, side ), 3.1, 7, 6 );
+			g.lineStyle( 0.3, FOAM, 0.45, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			drawFoam( g, offsetLine( fine, 6.4, side ), 7.7, 5, 9 );
+		}
+		for (l in banks) {
+			var side = waterSide( l, model );
+			if (side == 0) continue;
+			g.lineStyle( 0.3, FOAM, 0.6, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			drawFoam( g, offsetLine( smoothLine( l, 1 ), rw * 0.13, side ), 1.3, 6, 5 );
+		}
+		// River current: pale streaks down the middle
+		if (model.river != null && model.river.length >= 2) {
+			g.lineStyle( 0.3, FOAM, 0.35, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+			var mid = smoothLine( model.river, 3 );
+			drawFoam( g, offsetLine( mid, rw * 0.12, 1 ), 2.2, 4, 6 );
+			drawFoam( g, offsetLine( mid, rw * 0.12, -1 ), 5.4, 4, 6 );
+		}
 
-			// Subtle curved wave-ripple strokes across open water
-			g.lineStyle( Brush.THIN_STROKE * 0.9, shallowWater, 0.36, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			for (wp in model.waterbody) {
-				var c = wp.shape.centroid;
-				if (Math.abs( wp.shape.square ) < 60.0) continue;
-				var h = Math.sin( c.x * 0.37 + c.y * 0.53 );
-				if (h < -0.2) continue;
-				var rw = 2.5 + Math.abs( h ) * 2.5;
-				g.moveTo( c.x - rw, c.y );
-				g.curveTo( c.x, c.y - 0.55, c.x + rw, c.y );
+		// Wave marks on open sea: small crescents, away from the shore
+		if (model.waterbody != null && model.waterbody.length > 0 && sea.length > 0) {
+			var shorePts:Array<Point> = [];
+			for (l in sea) for (p in l) shorePts.push( p );
+			var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+			for (w in model.waterbody) for (p in w.shape) {
+				if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
+				if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
+			}
+			var cell = 9.0;
+			var gy = minY;
+			while (gy < maxY) {
+				var gx = minX;
+				while (gx < maxX) {
+					var h1 = hash( gx, gy ), h2 = hash( gy + 3.7, gx - 1.3 );
+					var p = new Point( gx + h1 * cell, gy + h2 * cell );
+					gx += cell;
+					if (hash( p.x, p.y ) < 0.5 || !model.isWaterPoint( p )) continue;
+					var dmin = 1e9;
+					for (q in shorePts) {
+						var dd = Point.distance( p, q );
+						if (dd < dmin) dmin = dd;
+					}
+					if (dmin < 14) continue;
+					var len = 1.4 + h1 * 1.6;
+					var tilt = (h2 - 0.5) * 0.35;
+					var ux = Math.cos( tilt ), uy = Math.sin( tilt );
+					g.lineStyle( 0.35, FOAM, 0.35 + h2 * 0.35, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+					g.moveTo( p.x - ux * len, p.y - uy * len );
+					g.curveTo( p.x + uy * len * 0.5, p.y - ux * len * 0.5, p.x + ux * len, p.y + uy * len );
+					if (h1 > 0.55) {
+						g.moveTo( p.x - ux * len * 0.6 + uy * 0.9, p.y - uy * len * 0.6 + 0.9 );
+						g.curveTo( p.x + uy * len * 0.2 + uy * 0.9, p.y - ux * len * 0.2 + 0.9, p.x + ux * len * 0.5 + uy * 0.9, p.y + uy * len * 0.5 + 0.9 );
+					}
+				}
+				gy += cell;
 			}
 		}
+		g.lineStyle();
 
-		// 3. Multi-tone river (shallow bank + main channel + deeper center current)
-		if (hasRiver) {
-			g.lineStyle( model.riverWidth + Brush.NORMAL_STROKE * 4.0, palette.shore, 1.0, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			g.drawPolyline( model.river );
-
-			g.lineStyle( model.riverWidth, shallowWater, 1.0, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			g.drawPolyline( model.river );
-
-			g.lineStyle( model.riverWidth * 0.65, palette.water, 1.0, false, null, CapsStyle.ROUND, JointStyle.ROUND );
-			g.drawPolyline( model.river );
-		}
-
-		// 4. Scatter 8-20 small moored sailboats/barges along harbor piers, coastlines & river
-		drawMooredShips( g, model, hasSea, hasRiver );
+		sprite.addChild( art );
+		sprite.addChild( mask );
+		art.mask = mask;
+		return sprite;
 	}
 
 	public static function isWaterPoint( pt:Point, model:Model ):Bool
@@ -678,6 +994,37 @@ class CityMap extends Sprite {
 			g.moveToPoint( a );
 			g.lineToPoint( b );
 		}
+	}
+
+	static inline var HEDGE_DARK		= 0x35553f;
+	static inline var HEDGE_MID			= 0x46694a;
+	static inline var HEDGE_LIGHT		= 0x7a9a68;
+	static inline var STREET_PAVED		= 0xddd2bb;
+	static inline var STREET_DIRT		= 0xcbb994;
+	static inline var CURB				= 0x7d6f5a;
+	static inline var BLOCK_GROUND		= 0xb3a58a;
+	static inline var BLOCK_GROUND_POOR	= 0xa69676;
+
+	// A polygon with its corners rounded off by up to r
+	private function drawRoundedPolygon( g:Graphics, p:Polygon, r:Float ):Void {
+		var n = p.length;
+		if (n < 3) return;
+		inline function cornerPt( i:Int, toward:Int ):Point {
+			var a = p[i], b = p[toward];
+			var d = Point.distance( a, b );
+			var t = d > 0 ? Math.min( r, d * 0.4 ) / d : 0;
+			return new Point( a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t );
+		}
+		var start = cornerPt( 0, 1 );
+		g.moveTo( start.x, start.y );
+		for (k in 1...(n + 1)) {
+			var i = k % n;
+			var inPt = cornerPt( i, (i + n - 1) % n );
+			var outPt = cornerPt( i, (i + 1) % n );
+			g.lineTo( inPt.x, inPt.y );
+			g.curveTo( p[i].x, p[i].y, outPt.x, outPt.y );
+		}
+		g.lineTo( start.x, start.y );
 	}
 
 	private function drawSmoothClosedCurve( g:Graphics, p:Polygon, ?off:Point ):Void {
@@ -1108,10 +1455,116 @@ class CityMap extends Sprite {
 		}
 	}
 
+	static function pointInPoly( p:Point, poly:Polygon ):Bool {
+		var inside = false;
+		var n = poly.length;
+		var j = n - 1;
+		for (i in 0...n) {
+			var a = poly[i], b = poly[j];
+			if (((a.y > p.y) != (b.y > p.y)) && (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x))
+				inside = !inside;
+			j = i;
+		}
+		return inside;
+	}
+
+	// A round stone lighthouse on a rock, with its beam's glow
+	private function drawLighthouse( g:Graphics, p:Point ):Void {
+		brush.noStroke( g );
+		g.beginFill( 0xfff2b0, 0.22 );
+		g.drawCircle( p.x, p.y, 4.2 );
+		g.endFill();
+		g.beginFill( 0xfff2b0, 0.3 );
+		g.drawCircle( p.x, p.y, 2.6 );
+		g.endFill();
+		brush.setColor( g, 0x8a8478, palette.dark, Brush.THIN_STROKE );
+		g.drawCircle( p.x, p.y, 1.9 );
+		g.endFill();
+		brush.setShadow( g, 0.25 );
+		g.drawCircle( p.x + 0.45, p.y + 0.45, 1.15 );
+		g.endFill();
+		brush.setColor( g, 0xe8e0cc, palette.dark, Brush.NORMAL_STROKE );
+		g.drawCircle( p.x, p.y, 1.15 );
+		g.endFill();
+		brush.setColor( g, 0xb5452e, palette.dark, Brush.THIN_STROKE );
+		g.drawCircle( p.x, p.y, 0.62 );
+		g.endFill();
+		brush.noStroke( g );
+		g.beginFill( 0xffe27a, 1.0 );
+		g.drawCircle( p.x, p.y, 0.28 );
+		g.endFill();
+	}
+
+	// Burnt-out shells: a scorched floor, broken stretches of wall and rubble
+	private function drawRuins( g:Graphics, ruins:Array<com.watabou.towngenerator.building.Building> ):Void {
+		for (b in ruins) {
+			var p = b.shape;
+			var c = p.centroid;
+			var n = p.length;
+			var size = Math.sqrt( Math.abs( p.square ) );
+			inline function hsh( x:Float, y:Float ):Float {
+				var h = Math.sin( x * 12.9898 + y * 78.233 ) * 43758.5453;
+				return h - Math.floor( h );
+			}
+			// open to the sky: a charred floor
+			brush.noStroke( g );
+			g.beginFill( 0x948a76, 1.0 );
+			g.drawPolygon( p );
+			g.endFill();
+			g.beginFill( 0x2e2620, 0.30 );
+			for (k in 0...3) {
+				var v = p[k % n];
+				var sp = GeomUtils.interpolate( c, v, 0.15 + hsh( v.x, v.y ) * 0.35 );
+				g.drawCircle( sp.x, sp.y, size * (0.10 + hsh( v.y, v.x ) * 0.08) );
+			}
+			g.endFill();
+			// fallen roof beams
+			g.lineStyle( 0.16, 0x3a2e24, 0.85, false, null, CapsStyle.SQUARE );
+			for (k in 0...2) {
+				var v0 = p[k % n], v1 = p[(k + 2) % n];
+				var t = 0.2 + hsh( v0.x + k, v1.y ) * 0.25;
+				g.moveToPoint( GeomUtils.interpolate( v0, v1, t ) );
+				g.lineToPoint( GeomUtils.interpolate( v0, v1, 1 - t ) );
+			}
+			// stone walls still standing, with gaps where they came down
+			var stubs:Array<{a:Point, b:Point}> = [];
+			for (i in 0...n) {
+				var a = p[i], q = p[(i + 1) % n];
+				var h = hsh( a.x, a.y );
+				if (h < 0.15) continue;
+				if (h < 0.55) stubs.push( {a: a, b: GeomUtils.interpolate( a, q, 0.35 + h * 0.5 )} );
+				else if (h < 0.8) {
+					stubs.push( {a: a, b: GeomUtils.interpolate( a, q, 0.3 )} );
+					stubs.push( {a: GeomUtils.interpolate( a, q, 0.55 + (h - 0.55) ), b: q} );
+				} else stubs.push( {a: a, b: q} );
+			}
+			g.lineStyle( Brush.NORMAL_STROKE * 1.9, palette.dark, 1.0, false, null, CapsStyle.SQUARE, JointStyle.MITER );
+			for (st in stubs) { g.moveToPoint( st.a ); g.lineToPoint( st.b ); }
+			g.lineStyle( Brush.NORMAL_STROKE * 0.9, 0xd6ccb8, 1.0, false, null, CapsStyle.SQUARE, JointStyle.MITER );
+			for (st in stubs) { g.moveToPoint( st.a ); g.lineToPoint( st.b ); }
+			g.lineStyle();
+			// rubble spilled from the fallen stretches
+			for (k in 0...7) {
+				var v = p[k % n];
+				var h1 = hsh( c.x + k, c.y ), h2 = hsh( c.y - k, c.x );
+				var rp = GeomUtils.interpolate( c, v, 0.55 + h1 * 0.6 );
+				g.beginFill( k % 2 == 0 ? 0xc9bfa9 : 0x7a6e60, 1.0 );
+				g.drawCircle( rp.x + (h2 - 0.5) * 0.5, rp.y + (h1 - 0.5) * 0.5, 0.12 + h2 * 0.14 );
+				g.endFill();
+			}
+		}
+	}
+
 	private function drawWardBuildings( g:Graphics, ward:Ward, ?roofFill:Int ):Void {
 		var fill = roofFill != null ? roofFill : palette.light;
 		var buildings = ward.buildings;
+		var ruins = buildings != null ? buildings.filter( function( b ) return b.state == 2 ) : [];
+		if (ruins.length > 0) {
+			drawRuins( g, ruins );
+			buildings = buildings.filter( function( b ) return b.state != 2 );
+		}
 		if (buildings == null || buildings.length == 0) {
+			if (ruins.length > 0) return;
 			brush.setColor( g, fill, palette.dark );
 			for (building in ward.geometry)
 				g.drawPolygon( building );
@@ -1139,6 +1592,8 @@ class CityMap extends Sprite {
 				case 3: blendColor( fill, 0x5e666e, 0.36 );	// weathered slate
 				default: fill;
 			};
+			// Shabby houses: weathered, patched roofs
+			if (b.state == 1) bFill = blendColor( bFill, 0x6a5f52, 0.38 );
 			brush.setColor( g, bFill, palette.dark );
 			g.drawPolygon( b.shape );
 			if (b.courtyard != null)
