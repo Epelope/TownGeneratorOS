@@ -107,4 +107,13 @@ Checks one town (size, seed, coast) with debug traces; `--first 1` keeps the fir
 of rebuilding, to see a problem the rebuild would hide.
 
 In the web view, `?audit=1` draws a red ring on each problem, `?audit=first` shows the first
-try, and `?focus=x,y,zoom` (or `?focus=lighthouse,2`) centres the view on a point.
+try, and `?focus=x,y,zoom` (or `?focus=lighthouse,2`, `?focus=farm,5`) centres the view on a
+point. `?farmhouse=TYPE` builds every farmhouse as one type, to look at it: `crossgable`
+(hipped range, gabled front wing, porch, shingles), `longhouse` (thatched, byre under the same
+roof, smoke louvre, midden), `lhouse` (two slate wings round the yard), `bastle` (stone farm
+tower, flag roof, outside stair, byre outshut) or `hall` (tiled hall with a lower annex,
+dormer, gable stacks).
+
+Farm exports carry the farmhouse `houseType` and roof `material` on its building, and
+`lean_to`, `farmhouse_<feature>` (porch, stair, dormer, midden, door, chimney, louvre, finial)
+and `farm_prop` (woodpile, barrels, haystack, cart, well, crates) details.

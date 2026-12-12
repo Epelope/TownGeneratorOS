@@ -413,7 +413,9 @@ class TownExport {
 					district: di, ward: type,
 					kind: b.kind, state: ["sound", "shabby", "ruined"][b.state], height: b.heightTier, roof: b.roofTint >= 0 && b.roofTint < ROOF.length ? ROOF[b.roofTint] : "plain", roofId: b.roofTint,
 					ridges: [for (s in b.ridges) [xy( s.start ), xy( s.end )]],
-					hips: [for (s in b.hips) [xy( s.start ), xy( s.end )]]
+					hips: [for (s in b.hips) [xy( s.start ), xy( s.end )]],
+					material: b.material,
+					houseType: b.kind == "farmhouse" && Std.isOfType( w, Farm ) ? (cast w:Farm).houseType : null
 				} );
 				buildings.push( rings );
 			}
@@ -479,6 +481,18 @@ class TownExport {
 					fields.push( f.shape );
 				}
 				if (fw.hedgerows != null) for (h in fw.hedgerows) detail( line( [h.a, h.b], 0 ), "hedgerow", w );
+				// the farmstead: lean-to sheds, the farmhouse's porch, stair, dormer, chimneys and the like, yard props
+				if (fw.leanTos != null) for (l in fw.leanTos) detail( polyGeom( l.shape ), "lean_to", w );
+				if (fw.features != null) for (ft in fw.features) {
+					var fg:Dynamic = ft.shape != null ? polyGeom( ft.shape ) : {type: "Point", coordinates: xy( ft.a )};
+					fg.houseType = fw.houseType;
+					detail( fg, "farmhouse_" + ft.kind, w );
+				}
+				if (fw.props != null) for (pr in fw.props) {
+					var pg:Dynamic = {type: "Point", coordinates: xy( pr.p )};
+					pg.prop = pr.kind; pg.size = pr.size * S; pg.angle = pr.ang;
+					detail( pg, "farm_prop", w );
+				}
 			}
 			if (Std.isOfType( w, ArmoryHill )) {
 				var ah:ArmoryHill = cast w;

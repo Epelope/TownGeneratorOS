@@ -267,6 +267,34 @@ class TownAudit {
 			}
 		}
 
+		// ---------- farmyard things: not in a road, the water, a building or each other ----------
+		for (patch in model.patches) if (patch.ward != null && Std.isOfType( patch.ward, Farm )) {
+			var fm:Farm = cast patch.ward;
+			var solids:Array<Polygon> = fm.buildings != null ? [for (bd in fm.buildings) bd.shape] : [];
+			if (fm.leanTos != null) for (l in fm.leanTos) solids.push( l.shape );
+			if (fm.features != null) for (ft in fm.features) if (ft.shape != null) solids.push( ft.shape );
+			// sheds, porches and stairs keep off roads and other buildings too
+			for (k in (fm.buildings != null ? fm.buildings.length : 0)...solids.length) {
+				var sd = solids[k];
+				for (art in arteries) {
+					var hit = false;
+					for (j in 0...art.length - 1) if (polySegDist( sd, art[j], art[j + 1] ) < ROAD_HALF - 0.2) { hit = true; break; }
+					if (hit) { add( "farm_part_on_road", sd.centroid, "farm shed, porch or stair in a road" ); break; }
+				}
+			}
+			if (fm.props != null) for (pr in fm.props) {
+				var bad:String = null;
+				for (art in arteries) {
+					for (j in 0...art.length - 1) if (segPointDist( art[j], art[j + 1], pr.p ) < ROAD_HALF + pr.size * 0.6) { bad = "in a road"; break; }
+					if (bad != null) break;
+				}
+				if (bad == null && inWater( model, pr.p, pr.size * 0.6 )) bad = "in the water";
+				if (bad == null) for (sd in solids) if (Model.pointInPolygon( pr.p, sd ) || polyPointDist( sd, pr.p ) < pr.size * 0.6) { bad = "in a building"; break; }
+				if (bad == null) for (q in fm.props) if (q != pr && Point.distance( q.p, pr.p ) < (q.size + pr.size) * 0.6) { bad = "on another"; break; }
+				if (bad != null) add( "farm_prop_misplaced", pr.p, '${pr.kind} $bad' );
+			}
+		}
+
 		// ---------- boats and piers ----------
 		for (patch in model.patches) if (patch.ward != null && Std.isOfType( patch.ward, HarborWard )) {
 			var hw:HarborWard = cast patch.ward;
@@ -292,7 +320,7 @@ class TownAudit {
 						if (polySegDist( g, art[k], art[k + 1] ) < ROAD_HALF - 0.2) { hitG = true; break; }
 					if (hitG) break;
 				}
-				if (hitG) { add( "ward_shape_on_road", g.centroid, '${w.getLabel()} drawing reaches into a street' ); break; }
+				if (hitG) { add( "ward_shape_on_road", g.centroid, '${w.getLabel()} drawing reaches into a street' + (debug ? ' shape#${w.geometry.indexOf( g )} of ${w.geometry.length} ' + [for (v in g) fmt( v )].join( "" ) : "") ); break; }
 			}
 		}
 

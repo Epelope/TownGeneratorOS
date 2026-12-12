@@ -12,7 +12,15 @@ class Main extends Game {
 
 	public static var uiFont	: BitmapFont;
 
+	static inline var MAX_LAYER_PX = 4096;
+
 	public function new () {
+		// Each map layer is drawn into one bitmap. OpenFL lets it grow to the graphics card's
+		// largest texture (16384 px a side, about 1 GB), and on a big or high-density screen the
+		// river, sea and fields asked for more memory than the browser would give and came out
+		// black. 4096 a side is sharp at any scale the map is shown at and always allocates.
+		@:privateAccess openfl.display.Graphics.maxTextureWidth = MAX_LAYER_PX;
+		@:privateAccess openfl.display.Graphics.maxTextureHeight = MAX_LAYER_PX;
 		StateManager.pullParams();
 		StateManager.pushParams();
 

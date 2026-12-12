@@ -820,6 +820,15 @@ class TownScene extends Scene {
 			var f = StateManager.focus.copy();
 			if (Math.isNaN( f[0] )) {
 				var lh = Model.instance.lighthouse;
+				if (StateManager.focusFarm) {
+					lh = null;
+					var best = Math.POSITIVE_INFINITY;
+					for (p in Model.instance.patches)
+						if (Std.isOfType( p.ward, com.watabou.towngenerator.wards.Farm ) && p.ward.buildings != null && p.ward.buildings.length > 0) {
+							var c = p.ward.buildings[0].shape.centroid;
+							if (c.length < best) { best = c.length; lh = c; }
+						}
+				}
 				f[0] = lh != null ? lh.x : 0;
 				f[1] = lh != null ? lh.y : 0;
 			}

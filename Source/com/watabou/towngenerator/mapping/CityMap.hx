@@ -52,13 +52,18 @@ class CityMap extends Sprite {
 
 
 		// Ground-level ward fills (paved streets, farm patchwork, park lawns, cemetery grounds) sit beneath the river/sea layer
-		var groundLayer = new Shape();
+		// One shape per cell: the renderer draws each shape into a bitmap of its own, and one
+		// shape for the whole countryside outgrew the largest bitmap a graphics card takes on
+		// big or high-density screens, leaving the ground black
+		var groundLayer = new Sprite();
 		for (patch in model.patches) {
 			if (patch.withinWater || patch.ward == null) continue;
+			var groundShape = new Shape();
+			groundLayer.addChild( groundShape );
 			if (patch.withinCity) {
 				// Everything in a built-up cell that isn't a block is street, lane or alley
 				var paved = (patch.withinWalls || (model.wall == null && patch.shape.centroid.length < model.cityRadius * 0.6)) && !Std.isOfType( patch.ward, Slum );
-				var g0 = groundLayer.graphics;
+				var g0 = groundShape.graphics;
 				brush.noStroke( g0 );
 				brush.setFill( g0, paved ? STREET_PAVED : STREET_DIRT, 1.0 );
 				g0.drawPolygon( patch.shape );
@@ -107,13 +112,13 @@ class CityMap extends Sprite {
 				// Open country around cemeteries, woods and empty cells: rough grazing
 				var wild = Crops.get( "common" );
 				var c = patch.shape.centroid;
-				groundLayer.graphics.beginBitmapFill( CropTextures.get( wild ), CropTextures.matrix( 0.3, c.x, c.y ), true, true );
-				groundLayer.graphics.drawPolygon( patch.shape );
-				groundLayer.graphics.endFill();
+				groundShape.graphics.beginBitmapFill( CropTextures.get( wild ), CropTextures.matrix( 0.3, c.x, c.y ), true, true );
+				groundShape.graphics.drawPolygon( patch.shape );
+				groundShape.graphics.endFill();
 			}
 			if (Std.isOfType( patch.ward, ArmoryHill )) {
 				var hill:ArmoryHill = cast patch.ward;
-				var gh = groundLayer.graphics;
+				var gh = groundShape.graphics;
 				// Each contour up lighter, lit from the north-west; brown contour lines; slope strokes
 				for (k in 0...hill.contours.length) {
 					var t = (k + 1) / hill.contours.length;
@@ -138,7 +143,7 @@ class CityMap extends Sprite {
 			}
 			if (Std.isOfType( patch.ward, Farm )) {
 				var fm:Farm = cast patch.ward;
-				var gf = groundLayer.graphics;
+				var gf = groundShape.graphics;
 				// Hedgerow bands first: the fields sit on them, so only the gaps between fields show green
 				if (fm.hedgerows != null && fm.hedgerows.length > 0) {
 					gf.lineStyle( 1.9, HEDGE_DARK, 0.95, false, null, CapsStyle.ROUND, JointStyle.ROUND );
@@ -178,26 +183,26 @@ class CityMap extends Sprite {
 			} else if (Std.isOfType( patch.ward, Park )) {
 				var pk:Park = cast patch.ward;
 				if (pk.lawn != null) {
-					brush.setFill( groundLayer.graphics, palette.foliage, 0.24 );
-					brush.noStroke( groundLayer.graphics );
-					groundLayer.graphics.drawPolygon( pk.lawn );
-					groundLayer.graphics.endFill();
+					brush.setFill( groundShape.graphics, palette.foliage, 0.24 );
+					brush.noStroke( groundShape.graphics );
+					groundShape.graphics.drawPolygon( pk.lawn );
+					groundShape.graphics.endFill();
 				}
 			} else if (Std.isOfType( patch.ward, CemeteryWard )) {
 				var cem:CemeteryWard = cast patch.ward;
 				if (cem.enclosure != null) {
-					brush.setFill( groundLayer.graphics, palette.foliage, 0.22 );
-					brush.setStroke( groundLayer.graphics, palette.dark, Brush.THIN_STROKE, true, 0.6 );
-					groundLayer.graphics.drawPolygon( cem.enclosure );
-					groundLayer.graphics.endFill();
+					brush.setFill( groundShape.graphics, palette.foliage, 0.22 );
+					brush.setStroke( groundShape.graphics, palette.dark, Brush.THIN_STROKE, true, 0.6 );
+					groundShape.graphics.drawPolygon( cem.enclosure );
+					groundShape.graphics.endFill();
 				}
 			} else if (Std.isOfType( patch.ward, MonasteryWard )) {
 				var mon:MonasteryWard = cast patch.ward;
 				if (mon.garth != null) {
-					brush.setFill( groundLayer.graphics, palette.foliage, 0.30 );
-					brush.noStroke( groundLayer.graphics );
-					groundLayer.graphics.drawPolygon( mon.garth );
-					groundLayer.graphics.endFill();
+					brush.setFill( groundShape.graphics, palette.foliage, 0.30 );
+					brush.noStroke( groundShape.graphics );
+					groundShape.graphics.drawPolygon( mon.garth );
+					groundShape.graphics.endFill();
 				}
 			}
 		}
@@ -312,8 +317,15 @@ class CityMap extends Sprite {
 					}
 				case Market:
 					drawMarket( g, patch.ward.geometry );
-				case CraftsmenWard, MerchantWard, GateWard, Farm:
+				case CraftsmenWard, MerchantWard, GateWard:
 					drawWardBuildings( g, patch.ward );
+				case Farm:
+					var fw:Farm = cast patch.ward;
+					// sheds and the porch sit under the main roofs' eaves, so they go first
+					drawFarmSheds( g, fw );
+					drawWardBuildings( g, patch.ward, 0xa08060 );
+					drawFarmRoofDetail( g, fw );
+					drawFarmProps( g, fw );
 				case Slum:
 					drawWardBuildings( g, patch.ward, blendColor( palette.light, palette.medium, 0.42 ) );
 				case AdministrationWard:
@@ -2066,6 +2078,319 @@ class CityMap extends Sprite {
 		}
 	}
 
+	// The covering of one roof face, from its eave v0-v1 up to the ridge rA-rB: courses of
+	// shingles, slates, stone flags or tiles parallel to the eave, or thatch combed down the slope
+	private function drawRoofCovering( g:Graphics, material:String, v0:Point, v1:Point, rA:Point, rB:Point, em:Point, lit:Bool, dark:Int, light:Int ):Void {
+		inline function L( t:Float ):Point return new Point( v0.x + (rA.x - v0.x) * t, v0.y + (rA.y - v0.y) * t );
+		inline function R( t:Float ):Point return new Point( v1.x + (rB.x - v1.x) * t, v1.y + (rB.y - v1.y) * t );
+		var rm = new Point( (rA.x + rB.x) / 2, (rA.y + rB.y) / 2 );
+		var depth = Point.distance( em, rm );
+		if (depth < 0.2) return;
+		if (material == "thatch") {
+			// straw combed down from the ridge: short strokes in two shades
+			var len = Point.distance( v0, v1 );
+			var nStroke = Std.int( len / 0.11 );
+			for (i in 0...nStroke) {
+				var f = (i + 0.5) / nStroke;
+				var h = Math.abs( Math.sin( v0.x * 9.7 + v0.y * 4.1 + i * 2.3 ) );
+				var t0 = h * 0.35, t1 = Math.min( 1.0, t0 + 0.35 + h * 0.4 );
+				var a = GeomUtils.interpolate( L( t0 ), R( t0 ), f ), z = GeomUtils.interpolate( L( t1 ), R( t1 ), f );
+				g.lineStyle( Brush.THIN_STROKE * 0.5, i % 3 == 0 ? light : dark, lit ? 0.45 : 0.6, false, null, CapsStyle.ROUND );
+				g.moveToPoint( a ); g.lineToPoint( z );
+			}
+			// the thick thatch eave
+			g.lineStyle( Brush.THIN_STROKE * 1.4, dark, 0.7, false, null, CapsStyle.ROUND );
+			g.moveToPoint( GeomUtils.interpolate( v0, rA, 0.06 ) ); g.lineToPoint( GeomUtils.interpolate( v1, rB, 0.06 ) );
+			g.lineStyle();
+			return;
+		}
+		var spacing = switch (material) { case "slate": 0.19; case "flag": 0.26; case "tile": 0.2; default: 0.24; };
+		var joint = switch (material) { case "slate": 0.3; case "flag": 0.38; case "tile": 0.28; default: 0.0; };
+		var weight = material == "flag" ? 0.9 : 0.7;
+		// at least three courses on even the narrowest face, so every covering shows
+		var courses = Std.int( Math.max( 3, depth / spacing ) );
+		// each course's lower edge in shadow, with a sunlit lip just above it
+		var lip = 0.18 / courses;
+		g.lineStyle( Brush.THIN_STROKE * weight * 0.8, light, lit ? 0.55 : 0.3, false, null, CapsStyle.NONE, JointStyle.ROUND );
+		for (k in 1...courses) {
+			var t = k / courses + lip;
+			g.moveToPoint( L( t ) ); g.lineToPoint( R( t ) );
+		}
+		g.lineStyle( Brush.THIN_STROKE * weight, dark, lit ? 0.75 : 0.9, false, null, CapsStyle.NONE, JointStyle.ROUND );
+		for (k in 1...courses) {
+			var t = k / courses;
+			g.moveToPoint( L( t ) ); g.lineToPoint( R( t ) );
+		}
+		// joints between the slates, flags or tiles, staggered course by course
+		if (joint > 0) {
+			g.lineStyle( Brush.THIN_STROKE * weight * 0.7, dark, lit ? 0.6 : 0.75, false, null, CapsStyle.NONE );
+			for (k in 0...courses) {
+				var t0 = k / courses, t1 = (k + 1) / courses;
+				var a0 = L( t0 ), b0 = R( t0 ), a1 = L( t1 ), b1 = R( t1 );
+				var bandLen = (Point.distance( a0, b0 ) + Point.distance( a1, b1 )) / 2;
+				if (bandLen < joint) continue;
+				var nj = Std.int( bandLen / joint );
+				for (j in 0...nj) {
+					var f = (j + (k % 2 == 0 ? 0.5 : 1.0)) / (nj + 0.5);
+					if (f <= 0.02 || f >= 0.98) continue;
+					g.moveToPoint( GeomUtils.interpolate( a0, b0, f ) ); g.lineToPoint( GeomUtils.interpolate( a1, b1, f ) );
+				}
+			}
+		}
+		g.lineStyle();
+	}
+
+	// Lean-to sheds against the barns and the farmhouse porch: low single-pitch roofs
+	private function drawFarmSheds( g:Graphics, fm:Farm ):Void {
+		var shed = 0x8a6a48;
+		inline function pitch( shape:Polygon, wa:Point, wb:Point, col:Int ) {
+			brush.setShadow( g, 0.18 );
+			drawOffsetPolygon( g, shape, new Point( 0.3, 0.3 ) );
+			g.endFill();
+			brush.setColor( g, col, palette.dark );
+			g.drawPolygon( shape );
+			g.endFill();
+			// boards running down the slope, away from the wall
+			var along = wb.subtract( wa );
+			var len = along.length;
+			if (len < 0.01) return;
+			along.normalize( 1 );
+			var far = 0.0;
+			var c = shape.centroid;
+			var nrm = new Point( -along.y, along.x );
+			if (c.subtract( wa ).dot( nrm ) < 0) nrm = nrm.scale( -1 );
+			for (v in shape) far = Math.max( far, v.subtract( wa ).dot( nrm ) );
+			g.lineStyle( Brush.THIN_STROKE * 0.5, blendColor( col, palette.dark, 0.45 ), 0.8, false, null, CapsStyle.NONE );
+			var k = 0.22;
+			while (k < len - 0.05) {
+				var p = wa.add( along.scale( k ) );
+				g.moveToPoint( p );
+				g.lineToPoint( p.add( nrm.scale( far ) ) );
+				k += 0.22;
+			}
+			// the wall it leans on, in shadow under the main roof
+			g.lineStyle( Brush.THIN_STROKE * 1.2, palette.dark, 0.7, false, null, CapsStyle.NONE );
+			g.moveToPoint( wa );
+			g.lineToPoint( wb );
+			g.lineStyle();
+		}
+		if (fm.leanTos != null) for (l in fm.leanTos) pitch( l.shape, l.wallA, l.wallB, shed );
+		if (fm.features != null) for (ft in fm.features) switch (ft.kind) {
+		case "midden":
+			// a heap of muck and straw by the byre door
+			var mc = ft.shape.centroid;
+			brush.setColor( g, 0x5a4428, palette.dark, Brush.THIN_STROKE * 0.6 );
+			drawSmoothClosedCurve( g, ft.shape, new Point( 0, 0 ) );
+			g.endFill();
+			brush.noStroke( g );
+			for (k in 0...7) {
+				var h1 = Math.abs( Math.sin( mc.x * 3.1 + k * 1.7 ) ), h2 = Math.abs( Math.sin( mc.y * 2.3 + k * 2.9 ) );
+				g.beginFill( k % 2 == 0 ? 0x3e2e1a : 0xb89a50, 0.9 );
+				g.drawCircle( mc.x + (h1 - 0.5) * 0.6, mc.y + (h2 - 0.5) * 0.3, 0.05 + h2 * 0.04 );
+				g.endFill();
+			}
+		case "stair":
+			// stone steps along the wall
+			brush.setShadow( g, 0.2 );
+			drawOffsetPolygon( g, ft.shape, new Point( 0.2, 0.2 ) );
+			g.endFill();
+			brush.setColor( g, 0xa8a294, palette.dark, Brush.THIN_STROKE * 0.8 );
+			g.drawPolygon( ft.shape );
+			g.endFill();
+			var steps = 5;
+			for (k in 1...steps) {
+				var t = k / steps;
+				g.lineStyle( Brush.THIN_STROKE * 0.5, palette.dark, 0.25 + 0.6 * t );
+				g.moveToPoint( GeomUtils.interpolate( ft.shape[0], ft.shape[1], t ) );
+				g.lineToPoint( GeomUtils.interpolate( ft.shape[3], ft.shape[2], t ) );
+			}
+			g.lineStyle();
+		case "porch":
+			var pc = ft.shape;
+			pitch( pc, ft.a, ft.b, 0x9a7a56 );
+			// posts along the front
+			brush.noStroke( g );
+			g.beginFill( palette.dark, 0.9 );
+			var a = pc[3], b = pc[2];
+			var nPosts = Std.int( Math.max( 2, Point.distance( a, b ) / 0.55 ) );
+			for (i in 0...nPosts + 1) {
+				var p = GeomUtils.interpolate( a, b, i / nPosts );
+				g.drawCircle( p.x, p.y, 0.07 );
+			}
+			g.endFill();
+		default:
+		}
+	}
+
+	// What stands on or against the farmhouse roof: chimneys, smoke louvre, finial, dormer, door
+	private function drawFarmRoofDetail( g:Graphics, fm:Farm ):Void {
+		if (fm.features == null) return;
+		for (ft in fm.features) switch (ft.kind) {
+			case "chimney":
+				var p = ft.a;
+				brush.setShadow( g, 0.25 );
+				g.drawRect( p.x - 0.18, p.y - 0.18, 0.62, 0.62 );
+				g.endFill();
+				brush.setColor( g, 0x8f8a80, palette.dark, Brush.THIN_STROKE );
+				g.drawRect( p.x - 0.3, p.y - 0.3, 0.6, 0.6 );
+				g.endFill();
+				g.lineStyle( Brush.THIN_STROKE * 0.4, palette.dark, 0.5 );
+				g.moveTo( p.x - 0.3, p.y ); g.lineTo( p.x + 0.3, p.y );
+				g.lineStyle();
+				brush.noStroke( g );
+				g.beginFill( 0x2e2a26, 0.95 );
+				g.drawRect( p.x - 0.14, p.y - 0.14, 0.28, 0.28 );
+				g.endFill();
+			case "louvre":
+				// a little gabled hood over the smoke hole in the thatch
+				var d = ft.b.subtract( ft.a );
+				d.normalize( 1 );
+				var nn = new Point( -d.y, d.x );
+				var hood = new Polygon( [ft.a.add( d.scale( -0.32 ) ).add( nn.scale( -0.24 ) ), ft.a.add( d.scale( 0.32 ) ).add( nn.scale( -0.24 ) ),
+					ft.a.add( d.scale( 0.32 ) ).add( nn.scale( 0.24 ) ), ft.a.add( d.scale( -0.32 ) ).add( nn.scale( 0.24 ) )] );
+				brush.setShadow( g, 0.25 );
+				drawOffsetPolygon( g, hood, new Point( 0.18, 0.18 ) );
+				g.endFill();
+				brush.setColor( g, 0x6e5232, palette.dark, Brush.THIN_STROKE * 0.8 );
+				g.drawPolygon( hood );
+				g.endFill();
+				g.lineStyle( Brush.THIN_STROKE * 0.6, palette.dark, 0.8 );
+				g.moveToPoint( ft.a.add( d.scale( -0.32 ) ) ); g.lineToPoint( ft.a.add( d.scale( 0.32 ) ) );
+				g.lineStyle();
+				// a wisp of smoke
+				g.beginFill( 0xd8d4cc, 0.35 );
+				g.drawCircle( ft.a.x + 0.35, ft.a.y - 0.4, 0.22 );
+				g.drawCircle( ft.a.x + 0.7, ft.a.y - 0.75, 0.3 );
+				g.endFill();
+			case "finial":
+				// the stone cap where the four roof faces meet
+				brush.setColor( g, 0x7a756a, palette.dark, Brush.THIN_STROKE * 0.7 );
+				g.drawRect( ft.a.x - 0.16, ft.a.y - 0.16, 0.32, 0.32 );
+				g.endFill();
+			case "dormer":
+				// a small gabled window breaking the front slope
+				var sh = ft.shape;
+				brush.setShadow( g, 0.25 );
+				drawOffsetPolygon( g, sh, new Point( 0.15, 0.15 ) );
+				g.endFill();
+				brush.setColor( g, blendColor( 0xb0603c, 0xfff5e4, 0.12 ), palette.dark, Brush.THIN_STROKE * 0.8 );
+				g.drawPolygon( sh );
+				g.endFill();
+				g.lineStyle( Brush.THIN_STROKE * 0.7, palette.dark, 0.7 );
+				g.moveToPoint( ft.a ); g.lineToPoint( ft.b );
+				g.lineStyle();
+				// its window, at the front edge
+				brush.noStroke( g );
+				g.beginFill( 0x2c3440, 0.9 );
+				var w0 = GeomUtils.interpolate( sh[3], sh[2], 0.3 ), w1 = GeomUtils.interpolate( sh[3], sh[2], 0.7 );
+				var inn = ft.a.subtract( ft.b );
+				inn.normalize( 0.12 );
+				g.moveToPoint( w0 ); g.lineToPoint( w1 ); g.lineToPoint( w1.add( inn ) ); g.lineToPoint( w0.add( inn ) ); g.lineToPoint( w0 );
+				g.endFill();
+			case "door":
+				g.lineStyle( Brush.THIN_STROKE * 2.2, 0x2a2018, 0.9, false, null, CapsStyle.SQUARE );
+				g.moveToPoint( ft.a ); g.lineToPoint( ft.b );
+				g.lineStyle();
+			default:
+		}
+	}
+
+	// Woodpiles, barrels, haystacks, carts, wells and crates about the farmyard
+	private function drawFarmProps( g:Graphics, fm:Farm ):Void {
+		if (fm.props == null) return;
+		for (pr in fm.props) {
+			var u = new Point( Math.cos( pr.ang ), Math.sin( pr.ang ) );
+			var n = new Point( -u.y, u.x );
+			var c = pr.p, s = pr.size;
+			inline function at( x:Float, y:Float ):Point return new Point( c.x + u.x * x + n.x * y, c.y + u.y * x + n.y * y );
+			brush.setShadow( g, 0.2 );
+			g.drawCircle( c.x + 0.18, c.y + 0.18, s * 0.75 );
+			g.endFill();
+			switch (pr.kind) {
+				case "woodpile":
+					// a stack of split logs, ends showing
+					brush.setColor( g, 0x6e5232, palette.dark, Brush.THIN_STROKE * 0.8 );
+					g.drawPolygon( new Polygon( [at( -s / 2, -0.28 ), at( s / 2, -0.28 ), at( s / 2, 0.28 ), at( -s / 2, 0.28 )] ) );
+					g.endFill();
+					var nl = Std.int( s / 0.19 );
+					for (i in 0...nl) for (row in 0...2) {
+						var lp = at( -s / 2 + 0.1 + i * (s - 0.2) / Math.max( 1, nl - 1 ), row == 0 ? -0.13 : 0.13 );
+						brush.setColor( g, 0xc9a26a, 0x5a4026, Brush.THIN_STROKE * 0.5 );
+						g.drawCircle( lp.x, lp.y, 0.1 );
+						g.endFill();
+					}
+				case "barrels":
+					for (k in 0...3) {
+						var bp = at( (k - 1) * 0.36, k == 1 ? 0.18 : -0.05 );
+						brush.setColor( g, 0x8a5e34, palette.dark, Brush.THIN_STROKE * 0.7 );
+						g.drawCircle( bp.x, bp.y, 0.17 );
+						g.endFill();
+						g.lineStyle( Brush.THIN_STROKE * 0.5, 0x3a2a1a, 0.9 );
+						g.drawCircle( bp.x, bp.y, 0.1 );
+						g.lineStyle();
+					}
+				case "haystack":
+					brush.setColor( g, 0xd8b85a, 0x7a6230, Brush.THIN_STROKE * 0.8 );
+					g.drawCircle( c.x, c.y, s * 0.62 );
+					g.endFill();
+					// straw swirling up to the top
+					g.lineStyle( Brush.THIN_STROKE * 0.5, 0xa8883a, 0.85 );
+					var steps = 28;
+					for (i in 0...steps) {
+						var a0 = i / steps * Math.PI * 5, a1 = (i + 1) / steps * Math.PI * 5;
+						var r0 = s * 0.55 * (1 - i / steps), r1 = s * 0.55 * (1 - (i + 1) / steps);
+						g.moveTo( c.x + Math.cos( a0 ) * r0, c.y + Math.sin( a0 ) * r0 );
+						g.lineTo( c.x + Math.cos( a1 ) * r1, c.y + Math.sin( a1 ) * r1 );
+					}
+					g.lineStyle();
+					g.beginFill( 0xf0dc90, 0.8 );
+					g.drawCircle( c.x - s * 0.1, c.y - s * 0.1, s * 0.14 );
+					g.endFill();
+				case "cart":
+					brush.setColor( g, 0x8a6440, palette.dark, Brush.THIN_STROKE * 0.8 );
+					g.drawPolygon( new Polygon( [at( -0.45, -0.28 ), at( 0.35, -0.28 ), at( 0.35, 0.28 ), at( -0.45, 0.28 )] ) );
+					g.endFill();
+					g.lineStyle( Brush.THIN_STROKE * 0.45, 0x4a3420, 0.8 );
+					for (k in 1...4) { g.moveToPoint( at( -0.45 + k * 0.2, -0.28 ) ); g.lineToPoint( at( -0.45 + k * 0.2, 0.28 ) ); }
+					// shafts and wheels
+					g.lineStyle( Brush.THIN_STROKE * 0.8, 0x4a3420, 1.0 );
+					g.moveToPoint( at( 0.35, -0.2 ) ); g.lineToPoint( at( 0.85, -0.16 ) );
+					g.moveToPoint( at( 0.35, 0.2 ) ); g.lineToPoint( at( 0.85, 0.16 ) );
+					g.lineStyle();
+					for (side in [-1, 1]) {
+						var w0 = at( -0.22, side * 0.36 ), w1 = at( 0.08, side * 0.36 );
+						g.lineStyle( Brush.THIN_STROKE * 1.6, 0x3a2a1a, 1.0, false, null, CapsStyle.ROUND );
+						g.moveToPoint( w0 ); g.lineToPoint( w1 );
+						g.lineStyle();
+					}
+				case "well":
+					brush.setColor( g, 0x9a948a, palette.dark, Brush.THIN_STROKE );
+					g.drawCircle( c.x, c.y, 0.48 );
+					g.endFill();
+					brush.noStroke( g );
+					g.beginFill( 0x2c4a5c, 1.0 );
+					g.drawCircle( c.x, c.y, 0.27 );
+					g.endFill();
+					// the windlass beam over it
+					g.lineStyle( Brush.THIN_STROKE * 1.1, 0x5a4026, 1.0 );
+					g.moveToPoint( at( -0.6, 0 ) ); g.lineToPoint( at( 0.6, 0 ) );
+					g.lineStyle();
+				default: // crates
+					for (k in 0...2) {
+						var cp = at( k * 0.42 - 0.2, k * 0.12 );
+						var sz = 0.34 - k * 0.06;
+						brush.setColor( g, 0xb08a58, palette.dark, Brush.THIN_STROKE * 0.6 );
+						g.drawPolygon( new Polygon( [cp.add( u.scale( -sz / 2 ) ).add( n.scale( -sz / 2 ) ), cp.add( u.scale( sz / 2 ) ).add( n.scale( -sz / 2 ) ),
+							cp.add( u.scale( sz / 2 ) ).add( n.scale( sz / 2 ) ), cp.add( u.scale( -sz / 2 ) ).add( n.scale( sz / 2 ) )] ) );
+						g.endFill();
+						g.lineStyle( Brush.THIN_STROKE * 0.4, 0x5a4026, 0.8 );
+						g.moveToPoint( cp.add( u.scale( -sz / 2 ) ).add( n.scale( -sz / 2 ) ) ); g.lineToPoint( cp.add( u.scale( sz / 2 ) ).add( n.scale( sz / 2 ) ) );
+						g.lineStyle();
+					}
+			}
+		}
+	}
+
 	private function drawWardBuildings( g:Graphics, ward:Ward, ?roofFill:Int ):Void {
 		var fill = roofFill != null ? roofFill : palette.light;
 		var buildings = ward.buildings;
@@ -2102,6 +2427,14 @@ class CityMap extends Sprite {
 				case 2: blendColor( fill, 0x826040, 0.34 );	// russet timber
 				case 3: blendColor( fill, 0x5e666e, 0.36 );	// weathered slate
 				default: fill;
+			};
+			// Farm roofs show what they are covered with
+			if (b.material != null) bFill = switch (b.material) {
+				case "thatch": 0xc2a25e;
+				case "slate": 0x66707a;
+				case "flag": 0x8e897c;
+				case "tile": 0xb0603c;
+				default: 0x8f6c4a;	// shingle
 			};
 			// Shabby houses: weathered, patched roofs
 			if (b.state == 1) bFill = blendColor( bFill, 0x6a5f52, 0.38 );
@@ -2163,6 +2496,10 @@ class CityMap extends Sprite {
 					if (rA != rB) g.lineTo( rA.x, rA.y );
 					g.lineTo( v0.x, v0.y );
 					g.endFill();
+
+					if (b.material != null)
+						drawRoofCovering( g, b.material, v0, v1, rA, rB, new Point( emx, emy ), dot > 0,
+							blendColor( bFill, palette.dark, 0.55 ), blendColor( bFill, 0xfff5e4, 0.35 ) );
 				}
 
 				// Crisp outer wall outline over facets
@@ -2202,6 +2539,8 @@ class CityMap extends Sprite {
 		brush.setFill( g, palette.dark, 0.85 );
 		for (b in buildings) {
 			if (b.heightTier < 1 || b.ridges == null || b.ridges.length == 0) continue;
+			// farm buildings carry their own stone chimneys
+			if (b.material != null) continue;
 			var r0 = b.ridges[0];
 			var rLen = Point.distance( r0.start, r0.end );
 			if (rLen < 0.8) continue;

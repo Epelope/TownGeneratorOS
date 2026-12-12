@@ -28,6 +28,7 @@ class StateManager {
 	public static var coast		: Null<Bool> = null;
 	public static var river		: Null<Bool> = null;
 	public static var innerWall	: Null<Bool> = null;
+	public static var focusFarm = false;
 	// ?audit=1 rings every contradiction TownAudit found, for checking the generator
 	public static var showAudit	: Bool = false;
 	// focus=x,y,zoom : open centred on a model point, zoomed in (for close inspection)
@@ -64,11 +65,15 @@ class StateManager {
 				var parts = params.get( "focus" ).split( "," );
 				// focus=lighthouse,ZOOM centres on the town's lighthouse
 				if (parts[0] == "lighthouse") parts = ["nan", "nan"].concat( parts.slice( 1 ) );
+				// focus=farm,ZOOM centres on the farmhouse nearest the town
+				if (parts[0] == "farm") { focusFarm = true; parts = ["nan", "nan"].concat( parts.slice( 1 ) ); }
 				var f = [for (v in parts) Std.parseFloat( v )];
 				if (f.length >= 3 && Math.isNaN( f[0] ) && !Math.isNaN( f[2] )) focus = f;
 				else if (f.length >= 3 && !Math.isNaN( f[0] ) && !Math.isNaN( f[1] ) && !Math.isNaN( f[2] )) focus = f;
 			}
 			if (params.get( "audit" ) == "first") com.watabou.towngenerator.building.Model.MAX_AUDIT_TRIES = 1;
+			// farmhouse=TYPE builds every farmhouse as one type (crossgable, longhouse, lhouse, bastle, hall)
+			if (params.get( "farmhouse" ) != null) com.watabou.towngenerator.wards.Farm.forceType = params.get( "farmhouse" );
 		}
 		#end
 	}

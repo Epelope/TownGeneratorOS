@@ -159,8 +159,10 @@ class WaterCut {
 
 		if (xs.length == 0)
 			return [{shape: poly, pos: sideOf( poly )}];
-		if (xs.length % 2 != 0)
+		if (xs.length % 2 != 0) {
+			if (TownAudit.debug) trace( 'cut: odd crossings ${xs.length} at ${new Polygon( poly ).centroid}' );
 			return [{shape: aug, pos: sideOf( aug )}];
+		}
 
 		// Consecutive crossings along the curve bound the stretches of the curve inside the polygon
 		var t = new Map<Point, Float>();
@@ -180,7 +182,7 @@ class WaterCut {
 					piece = pc;
 					break;
 				}
-			if (piece == null) continue;
+			if (piece == null) { if (TownAudit.debug) trace( 'cut: no piece for pair at $x1' ); continue; }
 
 			var len = piece.length;
 			var i1 = piece.indexOf( x1 );
@@ -207,7 +209,7 @@ class WaterCut {
 			}
 			b = b.concat( along );
 
-			if (a.length < 3 || b.length < 3) continue;
+			if (a.length < 3 || b.length < 3) { if (TownAudit.debug) trace( 'cut: degenerate at $x1' ); continue; }
 			pieces.remove( piece );
 			pieces.push( a );
 			pieces.push( b );

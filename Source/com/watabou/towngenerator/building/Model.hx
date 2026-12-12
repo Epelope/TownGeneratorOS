@@ -204,6 +204,8 @@ class Model {
 			for (pb in patches) if (pb != pa && pb.shape.indexOf( v ) == -1 && pointInPolygon( v, pb.shape )) {
 				var d = Math.POSITIVE_INFINITY;
 				for (i in 0...pb.shape.length) d = Math.min( d, pointToSegmentDist( v, pb.shape[i], pb.shape[(i + 1) % pb.shape.length] ) );
+				if (d > 0.3 && stage == "cutWater" && !pa.withinWater && riverLine != null)
+					trace( 'land piece: ' + [for (q in pa.shape) '(${Math.round( q.x * 10 ) / 10},${Math.round( q.y * 10 ) / 10} s=${Math.round( riverLine.locate( q ).s * 10 ) / 10} t=${Math.round( riverLine.locate( q ).t * 10 ) / 10})'].join( " " ) );
 				if (d > 0.3) trace( 'after $stage: corner (${Math.round( v.x * 10 ) / 10},${Math.round( v.y * 10 ) / 10}) inside another patch by $d; ' +
 					'owner water=${pa.withinWater} river=${riverbed.indexOf( pa ) != -1} n=${pa.shape.length}; other water=${pb.withinWater} river=${riverbed.indexOf( pb ) != -1} n=${pb.shape.length}' +
 					(riverLine != null ? ' s=${Math.round( riverLine.locate( v ).s * 100 ) / 100} half=${riverWidth / 2}' : '') );
@@ -1093,9 +1095,16 @@ class Model {
 			var offset = (Math.sin( t * Math.PI * 5.5 + phase1 ) * amp1 +
 						  Math.sin( t * Math.PI * 11.0 + phase2 ) * amp2) * env;
 			pt = pt.add( normal.scale( offset ) );
-			var d = Point.distance( pt, cc );
-			if (d < clear && d > 0.001)
-				pt = cc.add( pt.subtract( cc ).norm( clear ) );
+			// Pushed sideways, across the river's course, not straight out from the centre: a
+			// point pushed outward could land behind its neighbours and fold the river into a
+			// hairpin tighter than its own width, where the banks cross over each other
+			var q = pt.subtract( cc );
+			if (q.length < clear) {
+				var a = q.x * normal.x + q.y * normal.y;
+				var b2 = q.x * q.x + q.y * q.y - a * a;
+				var k = (a >= 0 ? 1 : -1) * Math.sqrt( Math.max( 0, clear * clear - b2 ) ) - a;
+				pt = pt.add( normal.scale( k ) );
+			}
 			ctrl.push( pt );
 		}
 
@@ -1110,6 +1119,29 @@ class Model {
 			pts = next;
 		}
 
+		// Ease any bend tighter than the river is wide (inside a bend that tight the banks
+		// would cross), but never back into the clearance around the centre
+		var half = riverWidth / 2;
+		for (pass in 0...60) {
+			var eased = false;
+			for (i in 1...pts.length - 1) {
+				if (turnRadius( pts[i - 1], pts[i], pts[i + 1] ) >= half * 1.8) continue;
+				var m = new Point( (pts[i - 1].x + pts[i + 1].x) / 2, (pts[i - 1].y + pts[i + 1].y) / 2 );
+				var np = GeomUtils.interpolate( pts[i], m, 0.6 );
+				// (Chaikin's chords already dip a little inside the clearance; easing may go as far as
+				// the river's half-width further in, which still keeps the water off the centre)
+				if (Point.distance( np, cc ) < Math.min( clear, Point.distance( pts[i], cc ) ) - half) continue;
+				pts[i] = np;
+				eased = true;
+			}
+			if (!eased) break;
+		}
+
+		if (TownAudit.debug) {
+			var mr = Math.POSITIVE_INFINITY, at = null;
+			for (i in 1...pts.length - 1) { var r = turnRadius( pts[i - 1], pts[i], pts[i + 1] ); if (r < mr) { mr = r; at = pts[i]; } }
+			trace( 'river: min radius $mr at $at, half $half, clear $clear, pts ${pts.length}' );
+		}
 		// Run straight on past the ends so every cell it reaches is cut cleanly
 		var d0 = pts[0].subtract( pts[1] );
 		d0.normalize( radius * 3 );
@@ -1122,6 +1154,13 @@ class Model {
 		if (coastCut != null && coastCut.f( pts[0] ) > coastCut.f( pts[pts.length - 1] ))
 			pts.reverse();
 		return pts;
+	}
+
+	// Radius of the circle through three points (infinite when they are in a line)
+	static function turnRadius( a:Point, b:Point, c:Point ):Float {
+		var ab = Point.distance( a, b ), bc = Point.distance( b, c ), ca = Point.distance( c, a );
+		var cross = Math.abs( (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) );
+		return cross < 1e-9 ? Math.POSITIVE_INFINITY : ab * bc * ca / (2 * cross);
 	}
 
 	// Cuts the sea and the river out of the cells. Each cell becomes land, sea and river pieces

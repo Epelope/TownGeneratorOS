@@ -10,6 +10,10 @@ import com.watabou.utils.Random;
 using com.watabou.utils.ArrayExtender;
 using com.watabou.utils.PointExtender;
 
+// A part of a farmhouse drawn apart from its roof: porch, stair, dormer, midden, door, chimney,
+// smoke louvre or roof finial. a-b is the wall a porch or stair stands against (or a point).
+typedef FarmFeature = {kind:String, shape:Null<Polygon>, a:Point, b:Point};
+
 class Building {
 
 	public var shape		: Polygon;
@@ -453,6 +457,221 @@ class Building {
 		}
 
 		return b;
+	}
+
+	// Roof covering, for buildings drawn with one (farms): shingle, thatch, slate, flag, tile
+	public var material		: Null<String> = null;
+
+	// The farmhouse types. Every one stands inside the W x D rect centred on c, its front
+	// toward +n (the yard), so the gaps between a farm's buildings stay as they were laid out.
+	public static var FARMHOUSE_TYPES = ["crossgable", "longhouse", "lhouse", "bastle", "hall"];
+
+	public static function farmhouse( type:String, c:Point, u:Point, n:Point, W:Float, D:Float ):{b:Building, features:Array<FarmFeature>} {
+		var r = switch (type) {
+			case "longhouse": longhouse( c, u, n, W, D );
+			case "lhouse": lHouse( c, u, n, W, D );
+			case "bastle": bastle( c, u, n, W, D );
+			case "hall": steppedHall( c, u, n, W, D );
+			default: crossGable( c, u, n, W, D );
+		};
+		// every outline wound the same way as the town's other houses, whichever way it faces
+		if ((r.b.shape.square > 0) != (Polygon.rect( 1, 1 ).square > 0)) r.b.shape.reverse();
+		return r;
+	}
+
+	static inline function frame( c:Point, u:Point, n:Point ):Float->Float->Point
+		return function( x:Float, y:Float ) return new Point( c.x + u.x * x + n.x * y, c.y + u.y * x + n.y * y );
+
+	static function quad( at:Float->Float->Point, x0:Float, y0:Float, x1:Float, y1:Float ):Polygon
+		return new Polygon( [at( x0, y0 ), at( x1, y0 ), at( x1, y1 ), at( x0, y1 )] );
+
+	// 1. A hipped range across the back with a gabled wing standing forward from it and a
+	// porch in the corner beside the wing; wooden shingles, a stone chimney
+	static function crossGable( c:Point, u:Point, n:Point, W:Float, D:Float ):{b:Building, features:Array<FarmFeature>} {
+		var at = frame( c, u, n );
+		var barD = D * (0.56 + Random.float() * 0.08);
+		var sw = Math.min( barD * 0.92, W * (0.36 + Random.float() * 0.08) );
+		// the wing a little off centre, as farmhouses grew
+		var off = (Random.float() - 0.5) * (W - sw) * 0.35;
+		var y0 = -D / 2, yb = -D / 2 + barD, y1 = D / 2;
+		var shape = new Polygon( [at( -W / 2, y0 ), at( W / 2, y0 ), at( W / 2, yb ), at( off + sw / 2, yb ),
+			at( off + sw / 2, y1 ), at( off - sw / 2, y1 ), at( off - sw / 2, yb ), at( -W / 2, yb )] );
+		var b = new Building( shape, 1 );
+		b.kind = "farmhouse";
+		b.material = "shingle";
+		var vr = y0 + barD / 2;
+		b.addClippedRidge( at( -W / 2 + barD / 2, vr ), at( W / 2 - barD / 2, vr ) );
+		b.addClippedHip( at( -W / 2, y0 ), at( -W / 2 + barD / 2, vr ) );
+		b.addClippedHip( at( -W / 2, yb ), at( -W / 2 + barD / 2, vr ) );
+		b.addClippedHip( at( W / 2, y0 ), at( W / 2 - barD / 2, vr ) );
+		b.addClippedHip( at( W / 2, yb ), at( W / 2 - barD / 2, vr ) );
+		// the wing's ridge runs out to its gable; valleys from the inner corners to where it meets the range
+		var meet = at( off, Math.max( vr, yb - sw / 2 ) );
+		b.addClippedRidge( meet, at( off, y1 ) );
+		b.addClippedHip( at( off + sw / 2, yb ), meet );
+		b.addClippedHip( at( off - sw / 2, yb ), meet );
+
+		var f:Array<FarmFeature> = [];
+		// the porch along the range in the wider front corner
+		var rightW = W / 2 - (off + sw / 2), leftW = (off - sw / 2) + W / 2;
+		var dep = Math.min( 0.55, (y1 - yb) * 0.8 );
+		if (Math.max( rightW, leftW ) >= 0.9) {
+			var pc = rightW >= leftW ? quad( at, off + sw / 2 + 0.08, yb, W / 2 - 0.15, yb + dep ) : quad( at, -W / 2 + 0.15, yb, off - sw / 2 - 0.08, yb + dep );
+			f.push( {kind: "porch", shape: pc, a: pc[0], b: pc[1]} );
+		}
+		var cp = at( -W / 2 + barD / 2 + (W - barD) * (0.2 + Random.float() * 0.2), vr );
+		f.push( {kind: "chimney", shape: null, a: cp, b: cp} );
+		return {b: b, features: f};
+	}
+
+	// 2. A longhouse: family and beasts under one long thatched roof, half-hipped at the ends,
+	// a smoke louvre over the hearth and the midden by the byre door
+	static function longhouse( c:Point, u:Point, n:Point, W:Float, D:Float ):{b:Building, features:Array<FarmFeature>} {
+		var at = frame( c, u, n );
+		var d2 = D * (0.7 + Random.float() * 0.06);
+		var y0 = -D / 2, y1 = -D / 2 + d2, ym = (y0 + y1) / 2;
+		var b = new Building( quad( at, -W / 2, y0, W / 2, y1 ), 1 );
+		b.kind = "farmhouse";
+		b.material = "thatch";
+		var hipIn = d2 * 0.42;
+		b.addClippedRidge( at( -W / 2 + hipIn, ym ), at( W / 2 - hipIn, ym ) );
+		b.addClippedHip( at( -W / 2, y0 ), at( -W / 2 + hipIn, ym ) );
+		b.addClippedHip( at( -W / 2, y1 ), at( -W / 2 + hipIn, ym ) );
+		b.addClippedHip( at( W / 2, y0 ), at( W / 2 - hipIn, ym ) );
+		b.addClippedHip( at( W / 2, y1 ), at( W / 2 - hipIn, ym ) );
+		var f:Array<FarmFeature> = [];
+		// the dwelling at one end, the byre at the other
+		var home = Random.bool() ? -1.0 : 1.0;
+		var lp = at( home * W * 0.22, ym );
+		f.push( {kind: "louvre", shape: null, a: lp, b: at( home * W * 0.22 + 0.3, ym )} );
+		var room = D / 2 - y1;
+		if (room >= 0.4) {
+			var mx = -home * W * 0.3;
+			var mid = quad( at, mx - 0.45, y1 + 0.12, mx + 0.45, y1 + Math.min( room - 0.05, 0.75 ) );
+			f.push( {kind: "midden", shape: mid, a: mid[0], b: mid[1]} );
+		}
+		// the byre door: a dark gap in the eaves
+		f.push( {kind: "door", shape: null, a: at( -home * W * 0.3 - 0.25, y1 ), b: at( -home * W * 0.3 + 0.25, y1 )} );
+		return {b: b, features: f};
+	}
+
+	// 3. Two gabled slate wings round the corner of the yard, a porch in the inner corner and
+	// a chimney stack at the far gable
+	static function lHouse( c:Point, u:Point, n:Point, W:Float, D:Float ):{b:Building, features:Array<FarmFeature>} {
+		var at = frame( c, u, n );
+		var side = Random.bool() ? 1.0 : -1.0;
+		var a = D * (0.48 + Random.float() * 0.06);
+		var bw = Math.min( W * 0.42, D * (0.5 + Random.float() * 0.08) );
+		var y0 = -D / 2, ya = -D / 2 + a, y1 = D / 2;
+		var xi = side * (W / 2 - bw);
+		var xo = side * W / 2;
+		var xf = -side * W / 2;
+		var shape = new Polygon( [at( xf, y0 ), at( xo, y0 ), at( xo, y1 ), at( xi, y1 ), at( xi, ya ), at( xf, ya )] );
+		var b = new Building( shape, 1 );
+		b.kind = "farmhouse";
+		b.material = "slate";
+		var xj = side * (W / 2 - bw / 2);
+		var yr = y0 + a / 2;
+		var junc = at( xj, yr );
+		// the back wing gabled at its far end, the front wing gabled at the yard
+		b.addClippedRidge( at( xf, yr ), junc );
+		b.addClippedRidge( junc, at( xj, y1 ) );
+		b.addClippedHip( at( xi, ya ), junc );
+		b.addClippedHip( at( xo, y0 ), junc );
+		var f:Array<FarmFeature> = [];
+		var pc = quad( at, xi - side * Math.min( 0.8, W - bw - 0.6 ), ya, xi - side * 0.06, ya + Math.min( 0.55, (y1 - ya) * 0.6 ) );
+		f.push( {kind: "porch", shape: pc, a: at( xi - side * Math.min( 0.8, W - bw - 0.6 ), ya ), b: at( xi - side * 0.06, ya )} );
+		var cp = at( xf + side * 0.35, yr );
+		f.push( {kind: "chimney", shape: null, a: cp, b: cp} );
+		return {b: b, features: f};
+	}
+
+	// 4. A bastle: a square stone farm tower under a stone-flag pyramid roof, the byre outshut
+	// against it and a stone stair up to the door on the upper floor
+	static function bastle( c:Point, u:Point, n:Point, W:Float, D:Float ):{b:Building, features:Array<FarmFeature>} {
+		var at = frame( c, u, n );
+		var side = Random.bool() ? 1.0 : -1.0;
+		var q = Math.min( D - 0.5, W * 0.55 );
+		var y0 = -D / 2, yq = -D / 2 + q;
+		var xa = -side * W / 2, xb = xa + side * q;
+		var ol = Math.min( W - q, q * (0.8 + Random.float() * 0.15) );
+		var oy0 = y0 + q * 0.18, oy1 = yq - q * 0.18;
+		var xe = xb + side * ol;
+		var shape = new Polygon( [at( xa, y0 ), at( xb, y0 ), at( xb, oy0 ), at( xe, oy0 ), at( xe, oy1 ), at( xb, oy1 ), at( xb, yq ), at( xa, yq )] );
+		var b = new Building( shape, 2 );
+		b.kind = "farmhouse";
+		b.material = "flag";
+		var cx = (xa + xb) / 2, cy = (y0 + yq) / 2;
+		// a pyramid roof: a short ridge so the four faces are lit and shaded
+		b.addClippedRidge( at( cx - 0.15, cy ), at( cx + 0.15, cy ) );
+		b.addClippedHip( at( xa, y0 ), at( cx - side * 0.15, cy ) );
+		b.addClippedHip( at( xa, yq ), at( cx - side * 0.15, cy ) );
+		b.addClippedHip( at( xb, y0 ), at( cx + side * 0.15, cy ) );
+		b.addClippedHip( at( xb, yq ), at( cx + side * 0.15, cy ) );
+		b.addClippedRidge( at( xb, (oy0 + oy1) / 2 ), at( xe, (oy0 + oy1) / 2 ) );
+		var f:Array<FarmFeature> = [];
+		// the stair runs along the front wall up to the door
+		var sl = Math.min( q * 0.75, 1.3 );
+		var st = quad( at, xa + side * 0.15, yq, xa + side * (0.15 + sl), yq + 0.42 );
+		f.push( {kind: "stair", shape: st, a: at( xa + side * 0.15, yq ), b: at( xa + side * (0.15 + sl), yq )} );
+		f.push( {kind: "finial", shape: null, a: at( cx, cy ), b: at( cx, cy )} );
+		return {b: b, features: f};
+	}
+
+	// 5. A tall hall house with a lower annex carrying on its line, clay-tiled, a dormer in the
+	// front slope and stacks at the gables
+	static function steppedHall( c:Point, u:Point, n:Point, W:Float, D:Float ):{b:Building, features:Array<FarmFeature>} {
+		var at = frame( c, u, n );
+		var side = Random.bool() ? 1.0 : -1.0;
+		var mw = W * (0.58 + Random.float() * 0.08);
+		var md = D * (0.86 + Random.float() * 0.08);
+		var ad = md * (0.7 + Random.float() * 0.08);
+		var y0 = -D / 2, ym1 = y0 + md, ya1 = y0 + ad;
+		var xa = -side * W / 2, xm = xa + side * mw, xe = side * W / 2;
+		var shape = new Polygon( [at( xa, y0 ), at( xe, y0 ), at( xe, ya1 ), at( xm, ya1 ), at( xm, ym1 ), at( xa, ym1 )] );
+		var b = new Building( shape, 2 );
+		b.kind = "farmhouse";
+		b.material = "tile";
+		var rm = (y0 + ym1) / 2, ra = (y0 + ya1) / 2;
+		b.addClippedRidge( at( xa, rm ), at( xm, rm ) );
+		b.addClippedRidge( at( xm, ra ), at( xe, ra ) );
+		var f:Array<FarmFeature> = [];
+		// the dormer on the front slope of the hall
+		var dx = xa + side * mw * (0.4 + Random.float() * 0.2);
+		var dor = quad( at, dx - 0.3, rm + 0.18, dx + 0.3, ym1 - 0.1 );
+		f.push( {kind: "dormer", shape: dor, a: at( dx, rm + 0.18 ), b: at( dx, ym1 - 0.1 )} );
+		f.push( {kind: "chimney", shape: null, a: at( xa + side * 0.3, rm ), b: at( xa + side * 0.3, rm )} );
+		f.push( {kind: "chimney", shape: null, a: at( xm - side * 0.1, rm ), b: at( xm - side * 0.1, rm )} );
+		return {b: b, features: f};
+	}
+
+	// A barn in the footprint of an L x D rect centred on c, its long side along u: a gabled
+	// main barn and, when there is room, a lean-to shed along one long side under a lower roof.
+	// Returns the barn and the lean-to (null without one), both inside the rect.
+	public static function barn( c:Point, u:Point, n:Point, L:Float, D:Float ):{barn:Building, leanTo:Null<{shape:Polygon, wallA:Point, wallB:Point}>} {
+		inline function at( x:Float, y:Float ):Point return new Point( c.x + u.x * x + n.x * y, c.y + u.y * x + n.y * y );
+		var withShed = D >= 1.5 && Random.bool( 0.7 );
+		var side = Random.bool() ? 1.0 : -1.0;
+		var shedD = withShed ? D * (0.3 + Random.float() * 0.06) : 0.0;
+		// the main barn takes the rest of the depth
+		var y0 = side > 0 ? -D / 2 : -D / 2 + shedD;
+		var y1 = side > 0 ? D / 2 - shedD : D / 2;
+		var shape = new Polygon( [at( -L / 2, y0 ), at( L / 2, y0 ), at( L / 2, y1 ), at( -L / 2, y1 )] );
+		var b = new Building( shape, 1 );
+		b.kind = "barn";
+		var ym = (y0 + y1) / 2;
+		// a full gable: the ridge runs end to end
+		b.addClippedRidge( at( -L / 2, ym ), at( L / 2, ym ) );
+		var lean = null;
+		if (withShed) {
+			var sl = L * (0.55 + Random.float() * 0.3);
+			var sx = (Random.float() - 0.5) * (L - sl);
+			var wy = side > 0 ? y1 : y0;
+			var oy = side > 0 ? D / 2 : -D / 2;
+			lean = {shape: new Polygon( [at( sx - sl / 2, wy ), at( sx + sl / 2, wy ), at( sx + sl / 2, oy ), at( sx - sl / 2, oy )] ),
+				wallA: at( sx - sl / 2, wy ), wallB: at( sx + sl / 2, wy )};
+		}
+		return {barn: b, leanTo: lean};
 	}
 
 	private function addClippedRidge( a:Point, b:Point ) {
