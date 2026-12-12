@@ -1,0 +1,9 @@
+# Build the headless town exporter (run from the repo root): haxe tools/export/build.hxml
+-cp Source
+-cp tools/export
+-lib openfl
+-lib lime
+-lib msignal
+-main TownExport
+-D js-es=6
+-js tools/export/bin/towngen-core.js

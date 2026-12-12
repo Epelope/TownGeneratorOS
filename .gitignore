@@ -3,3 +3,5 @@
 /Export
 /.idea
 launch-simulator.bat
+tools/export/bin/
+__pycache__/
