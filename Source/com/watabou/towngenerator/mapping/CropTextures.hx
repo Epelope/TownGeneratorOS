@@ -280,6 +280,9 @@ class CropTextures {
 		noise.perlinNoise( T / 3, T / 3, 3, seed % 1000, true, true, 7, true );
 		bmp.draw( noise, null, new ColorTransform( 1, 1, 1, 0.22 ), BlendMode.OVERLAY );
 		noise.dispose();
+		// Punch the contrast up to match the inked buildings: stretch every channel around mid-grey
+		var k = 1.45;
+		bmp.colorTransform( bmp.rect, new ColorTransform( k, k, k, 1, 128 * (1 - k), 128 * (1 - k), 128 * (1 - k), 0 ) );
 		return bmp;
 	}
 }

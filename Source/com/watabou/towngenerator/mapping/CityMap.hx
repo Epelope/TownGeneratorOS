@@ -163,7 +163,7 @@ class CityMap extends Sprite {
 						var c = f.shape.centroid;
 						// Shift each field's texture so neighbouring fields don't line up
 						var shift = (Math.sin( c.x * 12.9898 + c.y * 78.233 ) * 43758.5453) % 1.0;
-						gf.lineStyle( Brush.THIN_STROKE * 1.2, blendColor( crop.base, 0x1e2414, 0.55 ), 0.55, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+						gf.lineStyle( Brush.THIN_STROKE * 1.5, palette.dark, 0.8, false, null, CapsStyle.ROUND, JointStyle.ROUND );
 						gf.beginBitmapFill( CropTextures.get( crop ), CropTextures.matrix( f.angle, c.x + shift * 7, c.y - shift * 5 ), true, true );
 						gf.drawPolygon( f.shape );
 						gf.endFill();
@@ -172,18 +172,8 @@ class CityMap extends Sprite {
 				}
 				// Bushes and hedgerow trees on top of the bands
 				if (fm.hedges != null && fm.hedges.length > 0) {
-					for (hg in fm.hedges) {
-						brush.noStroke( gf );
-						gf.beginFill( 0x1c2a18, 0.35 );
-						gf.drawCircle( hg.p.x + hg.r * 0.25, hg.p.y + hg.r * 0.25, hg.r );
-						gf.endFill();
-						gf.beginFill( HEDGE_MID, 0.95 );
-						gf.drawCircle( hg.p.x, hg.p.y, hg.r );
-						gf.endFill();
-						gf.beginFill( HEDGE_LIGHT, 0.75 );
-						gf.drawCircle( hg.p.x - hg.r * 0.28, hg.p.y - hg.r * 0.28, hg.r * 0.5 );
-						gf.endFill();
-					}
+					for (hg in fm.hedges)
+						drawCanopy( gf, hg.p.x, hg.p.y, hg.r, HEDGE_MID );
 				}
 			} else if (Std.isOfType( patch.ward, Park )) {
 				var pk:Park = cast patch.ward;
@@ -251,6 +241,17 @@ class CityMap extends Sprite {
 					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, Brush.NORMAL_STROKE * 2 );
 				case Cathedral:
 					var cat:Cathedral = cast patch.ward;
+					if (cat.close != null) {
+						// the close: lawn with a gravel walk round the church
+						brush.noStroke( g );
+						g.beginBitmapFill( CropTextures.get( Crops.get( "hay" ) ), CropTextures.matrix( 0, 0, 0 ), true, true );
+						drawRoundedPolygon( g, cat.close, 1.2 );
+						g.endFill();
+						g.lineStyle( 0.9, 0xd8cdb0, 1.0, false, null, CapsStyle.ROUND, JointStyle.ROUND );
+						var cc = cat.close.centroid;
+						g.drawPolygon( new Polygon( [for (v in cat.close) new Point( cc.x + (v.x - cc.x) * 0.9, cc.y + (v.y - cc.y) * 0.9 )] ) );
+						g.lineStyle();
+					}
 					if (cat.garth != null) {
 						brush.noStroke( g );
 						g.beginFill( 0x8fa060, 1.0 );
@@ -271,6 +272,7 @@ class CityMap extends Sprite {
 						g.endFill();
 					}
 					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, cat.grand ? Brush.NORMAL_STROKE * 1.1 : Brush.NORMAL_STROKE );
+					if (cat.grand) drawCathedralRoofs( g, cat );
 				case ArmoryHill:
 					var hill:ArmoryHill = cast patch.ward;
 					if (hill.path.length >= 2) {
@@ -309,9 +311,7 @@ class CityMap extends Sprite {
 						g.endFill();
 					}
 				case Market:
-					brush.setColor( g, palette.light, palette.dark );
-					for (building in patch.ward.geometry)
-						g.drawPolygon( building );
+					drawMarket( g, patch.ward.geometry );
 				case CraftsmenWard, MerchantWard, GateWard, Farm:
 					drawWardBuildings( g, patch.ward );
 				case Slum:
@@ -324,46 +324,72 @@ class CityMap extends Sprite {
 					drawWardBuildings( g, patch.ward );
 					var pat:PatriciateWard = cast patch.ward;
 					if (pat.gardens != null && pat.gardens.length > 0) {
-						brush.setFill( g, palette.foliage, 0.65 );
-						brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.65, true, 0.4 );
-						for (tree in pat.gardens)
-							g.drawPolygon( tree );
-						g.endFill();
+						for (tree in pat.gardens) {
+							var tc = tree.centroid;
+							drawCanopy( g, tc.x, tc.y, polyRadius( tree ), palette.foliage );
+						}
 					}
 				case MilitaryWard:
 					drawWardBuildings( g, patch.ward );
 					var mil:MilitaryWard = cast patch.ward;
 					if (mil.tents != null && mil.tents.length > 0) {
-						brush.setColor( g, palette.paper, palette.dark, Brush.THIN_STROKE * 0.85 );
-						for (tent in mil.tents)
-							g.drawPolygon( tent );
-						g.endFill();
+						// canvas tents: two sloping sides meeting at a ridge pole, striped in the garrison's colours
+						for (tent in mil.tents) {
+							brush.setShadow( g, 0.2 );
+							drawOffsetPolygon( g, tent, new Point( 0.3, 0.3 ) );
+							g.endFill();
+							drawRoofFacets( g, tent, blendColor( palette.paper, 0xd8c8a0, 0.5 ), palette.dark );
+							if (tent.length == 4) {
+								var e0 = Point.distance( tent[0], tent[1] ), e1 = Point.distance( tent[1], tent[2] );
+								var a0 = e0 >= e1 ? tent[0] : tent[1], a1 = e0 >= e1 ? tent[1] : tent[2];
+								var b0 = e0 >= e1 ? tent[3] : tent[0], b1 = e0 >= e1 ? tent[2] : tent[3];
+								g.lineStyle( Brush.THIN_STROKE * 1.2, 0x9c3a34, 0.55 );
+								for (k in 1...4) {
+									var t = k / 4;
+									g.moveToPoint( GeomUtils.interpolate( a0, a1, t ) );
+									g.lineToPoint( GeomUtils.interpolate( b0, b1, t ) );
+								}
+								g.lineStyle();
+							}
+						}
 					}
 				case TanneryWard:
 					var tan:TanneryWard = cast patch.ward;
 					if (tan.vats != null && tan.vats.length > 0) {
-						brush.setColor( g, palette.water, palette.dark, Brush.THIN_STROKE * 0.9 );
-						for (vat in tan.vats)
+						// stone-rimmed pits of dye and lime: indigo, madder, weld, oak-bark brown, lime
+						var dyes = [0x3b4f8c, 0x9c3a34, 0xc9a83a, 0x6b4a2c, 0xd8d6c4, 0x4f7a5a];
+						for (vat in tan.vats) {
+							var vc = vat.centroid;
+							var hv = Math.abs( Math.sin( vc.x * 12.9898 + vc.y * 78.233 ) * 43758.5453 ) % 1.0;
+							brush.setColor( g, blendColor( palette.light, 0xa89a82, 0.5 ), palette.dark, Brush.THIN_STROKE * 0.9 );
 							g.drawPolygon( vat );
-						g.endFill();
+							g.endFill();
+							var inner = new Polygon( [for (v in vat) new Point( vc.x + (v.x - vc.x) * 0.7, vc.y + (v.y - vc.y) * 0.7 )] );
+							brush.noStroke( g );
+							var dye = dyes[Std.int( hv * dyes.length )];
+							g.beginFill( dye, 1.0 );
+							g.drawPolygon( inner );
+							g.endFill();
+							g.beginFill( 0xffffff, 0.22 );
+							g.drawCircle( vc.x - 0.15, vc.y - 0.15, Math.sqrt( Math.abs( inner.square ) ) * 0.18 );
+							g.endFill();
+						}
 					}
 					drawWardBuildings( g, patch.ward );
 				case MonasteryWard:
 					var mon:MonasteryWard = cast patch.ward;
 					if (mon.garthTrees != null && mon.garthTrees.length > 0) {
-						brush.setFill( g, palette.foliage, 0.72 );
-						brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.65, true, 0.4 );
-						for (tree in mon.garthTrees)
-							g.drawPolygon( tree );
-						g.endFill();
+						for (tree in mon.garthTrees) {
+							var tc = tree.centroid;
+							drawCanopy( g, tc.x, tc.y, polyRadius( tree ), palette.foliage );
+						}
 					}
 					drawBuilding( g, patch.ward.geometry, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.1 );
 				case Park:
-					brush.setFill( g, palette.foliage, 0.72 );
-					brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.7, true, 0.45 );
-					for (tree in patch.ward.geometry)
-						g.drawPolygon( tree );
-					g.endFill();
+					for (tree in patch.ward.geometry) {
+						var tc = tree.centroid;
+						drawCanopy( g, tc.x, tc.y, polyRadius( tree ), palette.foliage );
+					}
 				case UniversityWard:
 					drawBuilding( g, patch.ward.geometry, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.2 );
 				case CemeteryWard:
@@ -387,19 +413,7 @@ class CityMap extends Sprite {
 					drawWardBuildings( g, patch.ward );
 				case ArenaWard:
 					var arena:ArenaWard = cast patch.ward;
-					if (patch.ward.geometry != null && patch.ward.geometry.length > 0) {
-						var outerRing = patch.ward.geometry[0];
-						var innerRing = arena.innerRing;
-						brush.setShadow( g, 0.16 );
-						drawSmoothClosedCurve( g, outerRing, new Point( 0.5, 0.5 ) );
-						if (innerRing != null) drawSmoothClosedCurve( g, innerRing, new Point( 0.5, 0.5 ) );
-						g.endFill();
-
-						brush.setColor( g, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.5, false );
-						drawSmoothClosedCurve( g, outerRing );
-						if (innerRing != null) drawSmoothClosedCurve( g, innerRing );
-						g.endFill();
-					}
+					if (arena.outerR > 0) drawArena( g, arena );
 				default:
 					patchDrawn = false;
 			}
@@ -996,8 +1010,8 @@ class CityMap extends Sprite {
 		}
 	}
 
-	static inline var HEDGE_DARK		= 0x35553f;
-	static inline var HEDGE_MID			= 0x46694a;
+	static inline var HEDGE_DARK		= 0x2a4630;
+	static inline var HEDGE_MID			= 0x3f6a40;
 	static inline var HEDGE_LIGHT		= 0x7a9a68;
 	static inline var STREET_PAVED		= 0xddd2bb;
 	static inline var STREET_DIRT		= 0xcbb994;
@@ -1260,27 +1274,57 @@ class CityMap extends Sprite {
 			g.endFill();
 		}
 
-		// Concentric stepped-roof lines & lit dome highlight on major civic/castle keeps
-		brush.setStroke( g, line, Brush.THIN_STROKE * 0.9, false, 0.30 );
-		for (block in blocks) {
-			if (block.length >= 4 && Math.abs( block.square ) >= 14.0) {
-				var inset = block.shrinkEq( 0.65 );
-				if (inset != null && inset.length >= 3 && Math.abs( inset.square ) >= 4.0) {
-					brush.setFill( g, blendColor( roofColor, 0xfff5e4, 0.18 ), 0.55 );
-					g.drawPolygon( inset );
-					g.endFill();
-				}
-			}
-			// Radial dome highlight if octagonal/circular
-			if (block.length >= 8) {
-				var c = block.centroid;
-				var rad = Math.sqrt( Math.abs( block.square ) / Math.PI ) * 0.45;
-				brush.noStroke( g );
-				brush.setFill( g, 0xfff5e4, 0.24 );
-				g.drawCircle( c.x - rad * 0.3, c.y - rad * 0.3, rad );
-				g.endFill();
-			}
+		// Pitched roofs: rectangles get a hipped roof along their long axis, round and many-sided
+		// parts a cone; every face is lit or shaded by the north-west sun
+		for (block in blocks) drawRoofFacets( g, block, roofColor, line );
+	}
+
+	private function drawRoofFacets( g:Graphics, block:Polygon, roofColor:Int, line:Int ):Void {
+		var n = block.length;
+		if (n < 3 || Math.abs( block.square ) < 0.8) return;
+		var sun = new Point( -0.707, -0.707 );
+		var lit = blendColor( roofColor, 0xfff5e4, 0.26 );
+		var dark = blendColor( roofColor, palette.dark, 0.26 );
+		var c = block.centroid;
+		// ridge: for a rectangle, along the long axis, short of the ends by half the width
+		var ra = c, rb = c;
+		if (n == 4) {
+			var e0 = Point.distance( block[0], block[1] ), e1 = Point.distance( block[1], block[2] );
+			var long0 = e0 >= e1;
+			var a = long0 ? GeomUtils.interpolate( block[1], block[2], 0.5 ) : GeomUtils.interpolate( block[0], block[1], 0.5 );
+			var b = long0 ? GeomUtils.interpolate( block[3], block[0], 0.5 ) : GeomUtils.interpolate( block[2], block[3], 0.5 );
+			var w = Math.min( e0, e1 ), l = Math.max( e0, e1 );
+			var t = l > 0 ? (w / 2) / l : 0.5;
+			ra = GeomUtils.interpolate( a, b, Math.min( 0.5, t ) );
+			rb = GeomUtils.interpolate( a, b, Math.max( 0.5, 1 - t ) );
 		}
+		for (i in 0...n) {
+			var v0 = block[i], v1 = block[(i + 1) % n];
+			// the ridge end nearer this edge
+			var m = GeomUtils.interpolate( v0, v1, 0.5 );
+			var r0 = Point.distance( v0, ra ) <= Point.distance( v0, rb ) ? ra : rb;
+			var r1 = Point.distance( v1, ra ) <= Point.distance( v1, rb ) ? ra : rb;
+			var mid = r0 == r1 ? r0 : GeomUtils.interpolate( ra, rb, 0.5 );
+			var face = new Point( m.x - mid.x, m.y - mid.y );
+			var dot = face.x * sun.x + face.y * sun.y;
+			brush.noStroke( g );
+			g.beginFill( dot > 0 ? lit : dark, 1.0 );
+			g.moveToPoint( v0 ); g.lineToPoint( v1 ); g.lineToPoint( r1 );
+			if (r0 != r1) g.lineToPoint( r0 );
+			g.lineToPoint( v0 );
+			g.endFill();
+		}
+		// hips and ridge
+		g.lineStyle( Brush.THIN_STROKE * 0.7, line, 0.45 );
+		for (i in 0...n) {
+			var v = block[i];
+			g.moveToPoint( v );
+			g.lineToPoint( Point.distance( v, ra ) <= Point.distance( v, rb ) ? ra : rb );
+		}
+		if (ra != rb) { g.moveToPoint( ra ); g.lineToPoint( rb ); }
+		g.lineStyle( Brush.THIN_STROKE, line, 0.85 );
+		g.drawPolygon( block );
+		g.lineStyle();
 	}
 
 	private function drawOffsetPolygon( g:Graphics, p:Polygon, off:Point ):Void {
@@ -1349,6 +1393,11 @@ class CityMap extends Sprite {
 		}
 
 		for (d in yd.dots) {
+			// trees: foliage, olive and autumn crowns
+			if (d.r >= 0.18 && (d.role == 1 || d.role == 6 || d.role == 7)) {
+				drawCanopy( g, d.p.x, d.p.y, d.r, dotColor( d.role ), Math.max( 0.85, d.alpha ) );
+				continue;
+			}
 			if (d.r >= 0.7 && (d.role == 1 || d.role == 6 || d.role == 7)) {
 				brush.noStroke( g );
 				brush.setFill( g, palette.dark, 0.14 );
@@ -1466,6 +1515,283 @@ class CityMap extends Sprite {
 			j = i;
 		}
 		return inside;
+	}
+
+	// A tree seen from above: a lumpy crown of leaf clusters with a cast shadow, darker clusters on
+	// the shaded side and sunlit tufts toward the light (north-west)
+	private function drawCanopy( g:Graphics, x:Float, y:Float, r:Float, col:Int, alpha:Float=1.0 ):Void {
+		var h = Math.sin( x * 12.9898 + y * 78.233 ) * 43758.5453;
+		h -= Math.floor( h );
+		var dark = blendColor( col, 0x16200f, 0.5 );
+		var shade = blendColor( col, 0x16200f, 0.3 );
+		var light = blendColor( col, 0xf2f0b8, 0.4 );
+		var small = r < 0.6;
+		var lobes = small ? 4 : 6 + Std.int( h * 3 );
+		brush.noStroke( g );
+		g.beginFill( 0x14180e, 0.38 * alpha );
+		g.drawCircle( x + r * 0.42, y + r * 0.42, r * 0.98 );
+		g.endFill();
+		// inked silhouette, as heavy as the buildings' outlines
+		var ink = Math.max( 0.09, Math.min( 0.2, r * 0.12 ) );
+		g.beginFill( palette.dark, alpha );
+		for (k in 0...lobes) {
+			var a = k / lobes * Math.PI * 2 + h * 6.28;
+			var d = r * (0.46 + 0.08 * Math.sin( k * 2.3 + h * 9 ));
+			var lr = r * (0.5 + 0.1 * Math.sin( k * 1.7 + h * 5 ));
+			g.drawCircle( x + Math.cos( a ) * d, y + Math.sin( a ) * d, lr + ink );
+			g.endFill();
+			g.beginFill( palette.dark, alpha );
+		}
+		g.drawCircle( x - r * 0.05, y - r * 0.05, r * 0.52 + ink );
+		g.endFill();
+		// leaf clusters round the rim, each outlined so the crown reads as lumps of foliage
+		g.lineStyle( Math.max( 0.06, r * 0.06 ), dark, 0.55 * alpha );
+		for (k in 0...lobes) {
+			var a = k / lobes * Math.PI * 2 + h * 6.28;
+			var d = r * (0.46 + 0.08 * Math.sin( k * 2.3 + h * 9 ));
+			var lr = r * (0.5 + 0.1 * Math.sin( k * 1.7 + h * 5 ));
+			var lx = x + Math.cos( a ) * d, ly = y + Math.sin( a ) * d;
+			// clusters facing the light are brighter, the far side darker
+			var lit = Math.cos( a ) * -0.707 + Math.sin( a ) * -0.707;
+			g.beginFill( lit > 0.3 ? col : (lit < -0.3 ? shade : blendColor( col, shade, 0.5 )), alpha );
+			g.drawCircle( lx, ly, lr );
+			g.endFill();
+		}
+		g.beginFill( col, alpha );
+		g.drawCircle( x - r * 0.05, y - r * 0.05, r * 0.52 );
+		g.endFill();
+		g.lineStyle();
+		// sunlit tufts
+		g.beginFill( light, 0.75 * alpha );
+		var tufts = small ? 1 : 3;
+		for (k in 0...tufts) {
+			var a = Math.PI * 1.25 + (k - 1) * 0.6 + h;
+			g.drawCircle( x + Math.cos( a ) * r * 0.38, y + Math.sin( a ) * r * 0.38, r * (small ? 0.3 : 0.2) );
+		}
+		g.endFill();
+		// a few dark gaps between clusters on the shaded side
+		if (!small) {
+			g.beginFill( dark, 0.45 * alpha );
+			for (k in 0...2) {
+				var a = Math.PI * 0.25 + (k - 0.5) * 0.9 + h;
+				g.drawCircle( x + Math.cos( a ) * r * 0.42, y + Math.sin( a ) * r * 0.42, r * 0.1 );
+			}
+			g.endFill();
+		}
+	}
+
+	static inline function polyRadius( p:Polygon ):Float return Math.sqrt( Math.abs( p.square ) / Math.PI );
+
+	// An amphitheatre from above: arcaded outer wall, tiers of stone seating stepping down into
+	// the bowl with stairways between the wedges, two main gates on the long axis, the podium
+	// wall and a sanded floor
+	private function drawArena( g:Graphics, ar:ArenaWard ):Void {
+		var N = 64;
+		function ring( r:Float ):Polygon
+			return new Polygon( [for (i in 0...N) ar.ellipsePoint( r, i / N * Math.PI * 2 )] );
+		var R = ar.outerR, r0 = ar.innerR;
+		var stone = blendColor( palette.light, 0xb8a888, 0.45 );
+		var stoneDark = blendColor( stone, palette.dark, 0.28 );
+		var stoneLit = blendColor( stone, 0xfff4dc, 0.35 );
+
+		// shadow and outer wall
+		brush.setShadow( g, 0.22 );
+		drawSmoothClosedCurve( g, ring( R ), new Point( 0.7, 0.7 ) );
+		g.endFill();
+		brush.setColor( g, stoneDark, palette.dark, Brush.NORMAL_STROKE * 1.4 );
+		drawSmoothClosedCurve( g, ring( R ) );
+		g.endFill();
+
+		// seating tiers, lit on the far (south-east) side of the bowl and shaded on the near side
+		var tiers = 6;
+		for (k in 0...tiers) {
+			var ro = R * 0.93 - k * (R * 0.93 - r0 * 1.06) / tiers;
+			var ri = R * 0.93 - (k + 1) * (R * 0.93 - r0 * 1.06) / tiers;
+			for (i in 0...N) {
+				var t0 = i / N * Math.PI * 2, t1 = (i + 1) / N * Math.PI * 2;
+				var a = ar.ellipsePoint( ro, t0 ), b = ar.ellipsePoint( ro, t1 );
+				var c = ar.ellipsePoint( ri, t1 ), d = ar.ellipsePoint( ri, t0 );
+				var mid = ar.ellipsePoint( (ro + ri) / 2, (t0 + t1) / 2 );
+				var facing = (mid.x - ar.center.x) * 0.707 + (mid.y - ar.center.y) * 0.707;
+				var base = k % 2 == 0 ? stone : blendColor( stone, stoneLit, 0.4 );
+				var col = facing > 0 ? blendColor( base, stoneLit, 0.35 * Math.min( 1, facing / R ) ) :
+					blendColor( base, stoneDark, 0.45 * Math.min( 1, -facing / R ) );
+				brush.noStroke( g );
+				g.beginFill( col, 1.0 );
+				g.moveToPoint( a ); g.lineToPoint( b ); g.lineToPoint( c ); g.lineToPoint( d ); g.lineToPoint( a );
+				g.endFill();
+			}
+			g.lineStyle( Brush.THIN_STROKE * 0.55, palette.dark, 0.35 );
+			drawSmoothClosedCurve( g, ring( ri ) );
+			g.lineStyle();
+		}
+
+		// stairways between the seating wedges
+		g.lineStyle( Brush.THIN_STROKE * 0.9, stoneDark, 0.9 );
+		var wedges = 16;
+		for (i in 0...wedges) {
+			var t = (i + 0.5) / wedges * Math.PI * 2;
+			g.moveToPoint( ar.ellipsePoint( R * 0.93, t ) );
+			g.lineToPoint( ar.ellipsePoint( r0 * 1.06, t ) );
+		}
+		g.lineStyle();
+
+		// arcade of the outer wall: a ring of openings
+		brush.noStroke( g );
+		g.beginFill( palette.dark, 0.55 );
+		var arches = 40;
+		for (i in 0...arches) {
+			var t = i / arches * Math.PI * 2;
+			var p = ar.ellipsePoint( R * 0.965, t );
+			g.drawCircle( p.x, p.y, R * 0.018 + 0.05 );
+		}
+		g.endFill();
+
+		// main gates on the long axis: passages through the seating
+		for (t in [0.0, Math.PI]) {
+			var dt = 0.09;
+			var pts = [ar.ellipsePoint( R * 1.01, t - dt ), ar.ellipsePoint( R * 1.01, t + dt ),
+				ar.ellipsePoint( r0, t + dt * 1.4 ), ar.ellipsePoint( r0, t - dt * 1.4 )];
+			brush.setColor( g, blendColor( palette.paper, 0xd2bf8e, 0.6 ), palette.dark, Brush.THIN_STROKE );
+			g.drawPolygon( new Polygon( pts ) );
+			g.endFill();
+		}
+
+		// podium wall and the sand
+		brush.setColor( g, 0xd9c592, palette.dark, Brush.NORMAL_STROKE * 1.3 );
+		drawSmoothClosedCurve( g, ring( r0 ) );
+		g.endFill();
+		g.lineStyle( Brush.THIN_STROKE * 0.5, 0xb59f6a, 0.6 );
+		var rakes = 7;
+		for (k in 1...rakes) {
+			var rr = r0 * k / rakes;
+			drawSmoothClosedCurve( g, ring( rr ) );
+		}
+		g.lineStyle();
+		// shadow the podium casts on the sand
+		brush.noStroke( g );
+		g.beginFill( 0x3a2e1e, 0.18 );
+		for (i in 0...N) {
+			var t0 = i / N * Math.PI * 2, t1 = (i + 1) / N * Math.PI * 2;
+			var a = ar.ellipsePoint( r0, t0 );
+			var facing = (a.x - ar.center.x) * -0.707 + (a.y - ar.center.y) * -0.707;
+			if (facing <= 0) continue;
+			g.moveToPoint( a ); g.lineToPoint( ar.ellipsePoint( r0, t1 ) );
+			g.lineToPoint( ar.ellipsePoint( r0 * 0.9, t1 ) ); g.lineToPoint( ar.ellipsePoint( r0 * 0.9, t0 ) );
+			g.lineToPoint( a );
+		}
+		g.endFill();
+	}
+
+	// The market: a fountain (stone basin, water, spout) or a statue on its plinth, and stalls
+	// under striped canvas awnings
+	private function drawMarket( g:Graphics, geom:Array<Polygon> ):Void {
+		var awnings = [0xa84a3c, 0x3e6a8c, 0xc79a3e, 0x5c7a48, 0xe2d6b8, 0x7a4a6a];
+		for (i in 0...geom.length) {
+			var p = geom[i];
+			var c = p.centroid;
+			var rad = Math.sqrt( Math.abs( p.square ) / Math.PI );
+			if (i == 0 && p.length >= 8) {
+				brush.setShadow( g, 0.2 );
+				g.drawCircle( c.x + 0.3, c.y + 0.3, rad );
+				g.endFill();
+				brush.setColor( g, blendColor( palette.light, 0xb8ab90, 0.5 ), palette.dark, Brush.THIN_STROKE );
+				g.drawCircle( c.x, c.y, rad );
+				g.endFill();
+				brush.noStroke( g );
+				g.beginFill( 0x4f93a8, 1.0 );
+				g.drawCircle( c.x, c.y, rad * 0.78 );
+				g.endFill();
+				g.lineStyle( 0.08, 0xd8eef0, 0.7 );
+				g.drawCircle( c.x, c.y, rad * 0.55 );
+				g.drawCircle( c.x, c.y, rad * 0.35 );
+				g.lineStyle();
+				brush.setColor( g, blendColor( palette.light, 0xb8ab90, 0.4 ), palette.dark, Brush.THIN_STROKE );
+				g.drawCircle( c.x, c.y, rad * 0.2 );
+				g.endFill();
+			} else if (i == 0) {
+				// statue: stepped plinth with the figure on top
+				brush.setShadow( g, 0.25 );
+				drawOffsetPolygon( g, p, new Point( 0.35, 0.35 ) );
+				g.endFill();
+				brush.setColor( g, blendColor( palette.light, 0xb8ab90, 0.5 ), palette.dark, Brush.THIN_STROKE );
+				g.drawPolygon( p );
+				g.endFill();
+				brush.setColor( g, blendColor( palette.light, 0xd8cdb5, 0.5 ), palette.dark, Brush.THIN_STROKE * 0.7 );
+				g.drawPolygon( new Polygon( [for (v in p) new Point( c.x + (v.x - c.x) * 0.65, c.y + (v.y - c.y) * 0.65 )] ) );
+				g.endFill();
+				brush.setColor( g, 0x6d7a72, palette.dark, Brush.THIN_STROKE * 0.7 );
+				g.drawCircle( c.x, c.y, rad * 0.22 );
+				g.endFill();
+			} else {
+				var h = Math.abs( Math.sin( c.x * 12.9898 + c.y * 78.233 ) * 43758.5453 ) % 1.0;
+				var col = awnings[Std.int( h * awnings.length )];
+				brush.setShadow( g, 0.2 );
+				drawOffsetPolygon( g, p, new Point( 0.25, 0.25 ) );
+				g.endFill();
+				drawRoofFacets( g, p, col, palette.dark );
+				// stripes across the awning
+				if (p.length == 4) {
+					var e0 = Point.distance( p[0], p[1] ), e1 = Point.distance( p[1], p[2] );
+					var a0 = e0 >= e1 ? p[0] : p[1], a1 = e0 >= e1 ? p[1] : p[2];
+					var b0 = e0 >= e1 ? p[3] : p[0], b1 = e0 >= e1 ? p[2] : p[3];
+					g.lineStyle( 0.13, 0xf4eedc, 0.7 );
+					for (k in 1...5) {
+						var t = k / 5;
+						g.moveToPoint( GeomUtils.interpolate( a0, a1, t ) );
+						g.lineToPoint( GeomUtils.interpolate( b0, b1, t ) );
+					}
+					g.lineStyle();
+				}
+			}
+		}
+	}
+
+	// Roof lines, spires and the rose window of a grand cathedral
+	private function drawCathedralRoofs( g:Graphics, cat:Cathedral ):Void {
+		// lead-grey ridges with a lit edge
+		g.lineStyle( Brush.THIN_STROKE * 1.1, palette.dark, 0.7, false, null, CapsStyle.ROUND );
+		for (r in cat.ridges) { g.moveToPoint( r.a ); g.lineToPoint( r.b ); }
+		g.lineStyle( Brush.THIN_STROKE * 0.7, palette.paper, 0.45, false, null, CapsStyle.ROUND );
+		for (r in cat.ridges) { g.moveTo( r.a.x - 0.12, r.a.y - 0.12 ); g.lineTo( r.b.x - 0.12, r.b.y - 0.12 ); }
+		// spires: four faces, lit and shaded, meeting at the tip
+		var sun = new Point( -0.707, -0.707 );
+		for (sp in cat.spires) {
+			var c = sp.centroid;
+			var nv = sp.length;
+			for (i in 0...nv) {
+				var a = sp[i], b = sp[(i + 1) % nv];
+				var m = new Point( (a.x + b.x) / 2 - c.x, (a.y + b.y) / 2 - c.y );
+				var lit = m.x * sun.x + m.y * sun.y > 0;
+				brush.noStroke( g );
+				g.beginFill( lit ? blendColor( 0x6f7a84, 0xffffff, 0.35 ) : blendColor( 0x6f7a84, palette.dark, 0.35 ), 1.0 );
+				g.moveToPoint( a ); g.lineToPoint( b ); g.lineToPoint( c ); g.lineToPoint( a );
+				g.endFill();
+			}
+			g.lineStyle( Brush.THIN_STROKE * 0.8, palette.dark, 0.85 );
+			for (v in sp) { g.moveToPoint( v ); g.lineToPoint( c ); }
+			g.drawPolygon( sp );
+			g.lineStyle();
+			brush.noStroke( g );
+			g.beginFill( 0xd9b84a, 1.0 );
+			g.drawCircle( c.x, c.y, 0.18 );
+			g.endFill();
+		}
+		// rose window over the west portal
+		if (cat.rose != null) {
+			var r = cat.roseR;
+			brush.setColor( g, 0x3d5f8a, palette.dark, Brush.THIN_STROKE );
+			g.drawCircle( cat.rose.x, cat.rose.y, r );
+			g.endFill();
+			g.lineStyle( Brush.THIN_STROKE * 0.6, 0xe8d9a8, 0.9 );
+			for (k in 0...8) {
+				var a = k / 8 * Math.PI * 2;
+				g.moveTo( cat.rose.x, cat.rose.y );
+				g.lineTo( cat.rose.x + Math.cos( a ) * r * 0.9, cat.rose.y + Math.sin( a ) * r * 0.9 );
+			}
+			g.drawCircle( cat.rose.x, cat.rose.y, r * 0.45 );
+			g.lineStyle();
+		}
 	}
 
 	// A round stone lighthouse on a rock, with its beam's glow

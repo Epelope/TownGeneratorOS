@@ -194,8 +194,9 @@ class Model {
 			cast( citadel.ward, Castle ).wall.buildTowers( 16.0, waterVerts );
 		buildBridges();
 		findWaterGates();
-		createWards();
+		// Rolled before the wards are placed, so a grand cathedral can claim a site big enough
 		grandCathedral = Random.bool( 0.15 );
+		createWards();
 		buildGeometry();
 		addWarDamage();
 		placeLighthouse();

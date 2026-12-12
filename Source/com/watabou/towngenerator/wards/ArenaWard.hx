@@ -12,6 +12,20 @@ import com.watabou.towngenerator.building.Patch;
 class ArenaWard extends Ward {
 
 	public var innerRing : Polygon;
+	// The amphitheatre's ellipse: centre, long-axis angle, outer and arena-floor radii, and how
+	// much shorter the cross axis is
+	public var center	: Point;
+	public var axis		: Float = 0;
+	public var outerR	: Float = 0;
+	public var innerR	: Float = 0;
+	public var aspect	: Float = 1;
+
+	// A point on the ellipse of radius r at parameter t
+	public function ellipsePoint( r:Float, t:Float ):Point {
+		var ox = r * Math.cos( t ), oy = r * aspect * Math.sin( t );
+		var ca = Math.cos( axis ), sa = Math.sin( axis );
+		return new Point( center.x + ox * ca - oy * sa, center.y + oy * ca + ox * sa );
+	}
 
 	override public function createGeometry() {
 		var block = getCityBlock();
@@ -72,7 +86,7 @@ class ArenaWard extends Ward {
 		var angle = Ward.longestEdgeAngle( block );
 
 		var outerR = minRadius * 0.88;
-		var innerR = outerR * 0.50;
+		var innerR = outerR * 0.52;
 		var aspect = 0.78 + Random.float() * 0.14;
 		var nSegs = 24;
 
@@ -109,6 +123,11 @@ class ArenaWard extends Ward {
 
 		geometry = [outerPoly];
 		innerRing = innerPoly;
+		this.center = center;
+		this.axis = angle;
+		this.outerR = outerR;
+		this.innerR = innerR;
+		this.aspect = aspect;
 	}
 
 	public static function rateLocation( model:Model, patch:Patch ):Float {

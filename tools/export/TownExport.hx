@@ -410,6 +410,10 @@ class TownExport {
 			if (Std.isOfType( w, Cathedral )) {
 				var cw:Cathedral = cast w;
 				if (cw.garth != null) { detail( polyGeom( cw.garth ), "cloister_garth", w ); greens.push( cw.garth ); }
+				if (cw.close != null) { detail( polyGeom( cw.close ), "cathedral_close", w ); greens.push( cw.close ); }
+				for (r in cw.ridges) detail( line( [r.a, r.b], 0 ), "roof_ridge", w );
+				for (sp in cw.spires) detail( polyGeom( sp ), "spire", w );
+				if (cw.rose != null) { var rg:Dynamic = {type: "Point", coordinates: xy( cw.rose )}; rg.radius = cw.roseR * S; detail( rg, "rose_window", w ); }
 			}
 			if (Std.isOfType( w, HarborWard )) {
 				var hw:HarborWard = cast w;

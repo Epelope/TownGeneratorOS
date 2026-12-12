@@ -55,7 +55,7 @@ A `FeatureCollection` with the town centre at (0, 0), y pointing north, and unit
 | `structures` | what castles, churches, markets, abbeys, parks, colleges, cemeteries and arenas are drawn from: `kind` (keep, castle_part, church, market_feature, abbey, tree, college, headstone, arena) |
 | `landmarks` | each landmark's footprint, `name`, `district` |
 | `landmarkParts` | landmark parts: `landmark`, `role` (RoofStone, RoofSlate, RoofTerracotta, RoofTimber, RoofCanvas, Water, Garden, Yard, DarkFeature, line), `stepped`, `ridge`, `strokeWidth` |
-| `details` | `kind`: field (`crop` id, `cropName` from the world's crop table, `rowAngle`, `tint`), hedgerow, contour (`level`, armory hill), fort_wall, fort_gate, path, cloister_garth, lawn, garth, garth_tree, cemetery, garden, pier, vat, tent, arena_floor |
+| `details` | `kind`: field (`crop` id, `cropName` from the world's crop table, `rowAngle`, `tint`), hedgerow, contour (`level`, armory hill), fort_wall, fort_gate, path, cloister_garth, cathedral_close, roof_ridge, spire, rose_window (`radius`), lawn, garth, garth_tree, cemetery, garden, pier, vat, tent, arena_floor |
 | `yards` | yard details (wells, stalls, paving, trees, copses...): polygons, lines and points with `role` (named as the map colours them), `roleId`, `alpha`, `radius`, `theme` |
 | `roads` | main streets and roads out through the gates, with `name` |
 | `walls`, `wallParts` | wall outlines (`kind`: outer, inner, castle) and each stretch with `standing` (false where the inner wall is demolished) |

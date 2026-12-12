@@ -351,12 +351,6 @@ class YardDetail {
 			return true;
 		}
 
-		// Dense dark-green woodland canopy clusters on the ~22% non-farm countryside patches
-		var canopyPoly = shape.shrinkEq( 1.2 );
-		if (canopyPoly != null && canopyPoly.length >= 3 && Math.abs( canopyPoly.square ) > 20.0 && model.river != null && Ward.polyClearsRiver( model, canopyPoly )) {
-			yd.polys.push( {shape: canopyPoly, role: 1, alpha: 0.42, stroke: true} );
-		}
-
 		for (_ in 0...nCopses) {
 			var pt = new Point(
 				bounds.left + (0.10 + Random.float() * 0.80) * bounds.width,
