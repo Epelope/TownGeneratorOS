@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <project>
 	
-	<meta title="Medieval Fantasy City Generator" package="com.watabou.towngenerator" version="0.0.1" company="Retronic Games" />
+	<meta title="Medieval Fantasy City Generator" package="com.watabou.towngenerator" version="1.0.0" company="Retronic Games" />
 	<app main="com.watabou.towngenerator.Main" path="Export" file="TownGenerator" />
 	
 	<source path="Source" />
