@@ -334,7 +334,7 @@ class YardDetail {
 		if (area < 40.0) return;
 
 		var bounds = shape.getBounds();
-		var nCopses = Std.int( Math.min( 4, Math.max( 1, area / 600.0 ) ) );
+		var nCopses = Std.int( Math.min( 6, Math.max( 2, area / 360.0 ) ) );
 
 		function isClearCountry( pt:Point ):Bool {
 			if (!Building.pointInPolygon( pt, shape )) return false;
@@ -351,48 +351,29 @@ class YardDetail {
 			return true;
 		}
 
+		// Dense dark-green woodland canopy clusters on the ~22% non-farm countryside patches
+		var canopyPoly = shape.shrinkEq( 1.2 );
+		if (canopyPoly != null && canopyPoly.length >= 3 && Math.abs( canopyPoly.square ) > 20.0 && model.river != null && Ward.polyClearsRiver( model, canopyPoly )) {
+			yd.polys.push( {shape: canopyPoly, role: 1, alpha: 0.42, stroke: true} );
+		}
+
 		for (_ in 0...nCopses) {
 			var pt = new Point(
-				bounds.left + (0.12 + Random.float() * 0.76) * bounds.width,
-				bounds.top + (0.12 + Random.float() * 0.76) * bounds.height
+				bounds.left + (0.10 + Random.float() * 0.80) * bounds.width,
+				bounds.top + (0.10 + Random.float() * 0.80) * bounds.height
 			);
 			if (!isClearCountry( pt )) continue;
 
-			if (yd.theme == -1 || yd.theme == 1) {
-				// Clustered multi-scale woodland copse (5-12 overlapping trees in 3 foliage tones)
-				var nTrees = Random.int( 5, 13 );
-				for (ti in 0...nTrees) {
-					var ang = Random.float() * Math.PI * 2;
-					var rad = Random.float() * 3.8;
-					var tp = new Point( pt.x + Math.cos( ang ) * rad, pt.y + Math.sin( ang ) * rad );
-					if (!isClearCountry( tp )) continue;
-					var tr = 0.75 + Random.float() * 1.15;
-					var tone = ti % 4 == 0 ? 7 : (ti % 2 == 0 ? 6 : 1);
-					yd.dots.push( {p: tp, r: tr, role: tone, alpha: 0.72, stroke: true} );
-				}
-				if (yd.theme == -1 && Random.bool( 0.25 )) {
-					var wp = new Point( pt.x + 2.6, pt.y + 1.4 );
-					if (isClearCountry( wp )) {
-						yd.dots.push( {p: wp, r: 0.48, role: 0, alpha: 0.80, stroke: true} );
-						yd.dots.push( {p: wp, r: 0.26, role: 2, alpha: 0.92, stroke: false} );
-					}
-				}
-			} else if (yd.theme == 0) {
-				// Meadow grass tufts + small shrub cluster
-				for (_ in 0...3) {
-					var gp = new Point( pt.x + (Random.float() - 0.5) * 4.0, pt.y + (Random.float() - 0.5) * 4.0 );
-					if (!isClearCountry( gp )) continue;
-					yd.lines.push( {a: new Point( gp.x - 0.5, gp.y + 0.3 ), b: new Point( gp.x - 0.8, gp.y - 0.4 ), role: 0, alpha: 0.28, width: 0.14} );
-					yd.lines.push( {a: new Point( gp.x, gp.y + 0.3 ), b: new Point( gp.x, gp.y - 0.6 ), role: 0, alpha: 0.28, width: 0.14} );
-					yd.lines.push( {a: new Point( gp.x + 0.5, gp.y + 0.3 ), b: new Point( gp.x + 0.8, gp.y - 0.4 ), role: 0, alpha: 0.28, width: 0.14} );
-				}
-			} else {
-				// Topographic ridge / cliff hachure ticks
-				for (hi in 0...4) {
-					var hx = pt.x + (hi - 1.5) * 1.4;
-					var hy = pt.y + Math.sin( hi * 0.9 ) * 0.6;
-					yd.lines.push( {a: new Point( hx, hy ), b: new Point( hx + 0.4, hy + 1.1 ), role: 0, alpha: 0.24, width: 0.15} );
-				}
+			// Dense 12-26 overlapping varied-radius forest crowns in 3 rich greens
+			var nTrees = Random.int( 12, 27 );
+			for (ti in 0...nTrees) {
+				var ang = Random.float() * Math.PI * 2;
+				var rad = Random.float() * 5.2;
+				var tp = new Point( pt.x + Math.cos( ang ) * rad, pt.y + Math.sin( ang ) * rad );
+				if (!isClearCountry( tp )) continue;
+				var tr = 0.85 + Random.float() * 1.35;
+				var tone = ti % 5 == 0 ? 7 : (ti % 2 == 0 ? 6 : 1);
+				yd.dots.push( {p: tp, r: tr, role: tone, alpha: 0.82, stroke: true} );
 			}
 		}
 

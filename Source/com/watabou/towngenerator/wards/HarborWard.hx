@@ -173,6 +173,35 @@ class HarborWard extends Ward {
 				if (Ward.polyClearsRiver( model, pier ) && Ward.polyClearsTowers( model, pier ))
 					piers.push( pier );
 			}
+
+			// If this HarborWard is an offshore island, add 2 extra piers on a secondary water edge too
+			if (model.harborIsland == patch) {
+				var secV0:Point = null;
+				var secV1:Point = null;
+				var secLen = -1.0;
+				patch.shape.forEdge( function( p0:Point, p1:Point ) {
+					if (p0 == edgeV0 && p1 == edgeV1) return;
+					var len = Point.distance( p0, p1 );
+					if (len > secLen) { secLen = len; secV0 = p0; secV1 = p1; }
+				} );
+				if (secV0 != null && secLen >= 6.0) {
+					var sDir = secV1.subtract( secV0 );
+					var sAng = Math.atan2( sDir.y, sDir.x );
+					var sMid = GeomUtils.interpolate( secV0, secV1, 0.5 );
+					var sNorm = sDir.rotate90().norm( 1.0 );
+					if (GeomUtils.scalar( sNorm.x, sNorm.y, sMid.x - patch.shape.centroid.x, sMid.y - patch.shape.centroid.y ) < 0)
+						sNorm.scaleEq( -1 );
+					for (t in [0.35, 0.65]) {
+						var base = GeomUtils.interpolate( secV0, secV1, t );
+						var pLen = Math.max( 3.2, Math.min( 5.0, secLen * 0.25 ) );
+						var pier = Polygon.rect( 0.9, pLen );
+						pier.rotate( sAng );
+						pier.offset( new Point( base.x + sNorm.x * (pLen * 0.42), base.y + sNorm.y * (pLen * 0.42) ) );
+						if (Ward.polyClearsRiver( model, pier ) && Ward.polyClearsTowers( model, pier ))
+							piers.push( pier );
+					}
+				}
+			}
 		}
 	}
 

@@ -30,6 +30,9 @@ class TownScene extends Scene {
 	private static var keyCollapsed   : Bool = false;
 	private static var labelsVisible  : Bool = true;
 	private static var frameVisible   : Bool = true;
+	private static var activeScene    : Null<TownScene> = null;
+	private static var zoomAttached   : Bool = false;
+	private static var resetZoomFn    : Null<Void->Void> = null;
 	#end
 
 	public function new() {
@@ -68,11 +71,13 @@ class TownScene extends Scene {
 		addChild( new Tooltip() );
 
 		#if html5
+		activeScene = this;
 		map.showLabels = labelsVisible;
 		title.visible = labelsVisible;
 		buildHtmlOptionsPanel();
 		buildHtmlMapKeyPanel();
 		buildHtmlCartographyOverlay();
+		attachZoomAndPanListeners();
 		#else
 		buttons = new Sprite();
 		addChild( buttons );
@@ -234,9 +239,7 @@ class TownScene extends Scene {
 					inset: 0;
 					pointer-events: none;
 					z-index: 9000;
-					background:
-						radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(64, 46, 26, 0.24) 100%),
-						url("data:image/svg+xml;utf8,<svg xmlns=%27http://www.w3.org/2000/svg%27 width=%27180%27 height=%27180%27><filter id=%27n%27><feTurbulence type=%27fractalNoise%27 baseFrequency=%270.85%27 numOctaves=%273%27 stitchTiles=%27stitch%27/></filter><rect width=%27180%27 height=%27180%27 filter=%27url(%23n)%27 opacity=%270.07%27/></svg>");
+					background: radial-gradient(ellipse at center, rgba(0,0,0,0) 56%, rgba(64, 46, 26, 0.24) 100%);
 				}
 				#town-border-frame {
 					position: fixed;
@@ -415,9 +418,13 @@ class TownScene extends Scene {
 
 		body.appendChild( grid );
 
+		var btnRow = doc.createDivElement();
+		btnRow.className = "to-row";
+
 		var cleanBtn = doc.createButtonElement();
 		cleanBtn.className = "to-btn";
-		cleanBtn.textContent = "Clean Map View";
+		cleanBtn.style.flex = "1";
+		cleanBtn.textContent = "Clean Map";
 		cleanBtn.onclick = function(_) {
 			labelsVisible = !labelsVisible;
 			map.showLabels = labelsVisible;
@@ -429,7 +436,18 @@ class TownScene extends Scene {
 			}
 			buildHtmlOptionsPanel();
 		};
-		body.appendChild( cleanBtn );
+
+		var resetZoomBtn = doc.createButtonElement();
+		resetZoomBtn.className = "to-btn";
+		resetZoomBtn.style.flex = "1";
+		resetZoomBtn.textContent = "Reset Zoom";
+		resetZoomBtn.onclick = function(_) {
+			resetZoom();
+		};
+
+		btnRow.appendChild( cleanBtn );
+		btnRow.appendChild( resetZoomBtn );
+		body.appendChild( btnRow );
 
 		panel.appendChild( body );
 		doc.body.appendChild( panel );
@@ -611,6 +629,176 @@ class TownScene extends Scene {
 			'</svg>';
 		doc.body.appendChild( bar );
 	}
+
+	private function updateScaleBar( ?effectiveScale:Float ):Void {
+		var scaleSvg = Browser.document.getElementById( "tc-scale-svg" );
+		if (scaleSvg != null) {
+			var s = effectiveScale != null ? effectiveScale : scale;
+			// ~15 feet per map unit -> 2000 ft = ~133.3 map units
+			var barPx = Std.int( Math.max( 80, Math.min( 360, 133.3 * s ) ) );
+			scaleSvg.setAttribute( "width", Std.string( barPx ) );
+		}
+	}
+
+	public function resetZoom():Void {
+		if (resetZoomFn != null) resetZoomFn();
+	}
+
+	private static function attachZoomAndPanListeners():Void {
+		if (zoomAttached) return;
+		var canvas:Dynamic = Browser.document.querySelector( "canvas" );
+		if (canvas == null) return;
+		zoomAttached = true;
+
+		Browser.document.body.style.overflow = "hidden";
+		canvas.style.transformOrigin = "0 0";
+		canvas.style.willChange = "transform";
+		canvas.style.touchAction = "none";
+
+		var targetScale = 1.0;
+		var targetTx = 0.0;
+		var targetTy = 0.0;
+		var curScale = 1.0;
+		var curTx = 0.0;
+		var curTy = 0.0;
+		var rafRunning = false;
+
+		var dragging = false;
+		var lastX = 0.0;
+		var lastY = 0.0;
+		var lastPinchDist = 0.0;
+		var lastTouchX = 0.0;
+		var lastTouchY = 0.0;
+
+		function tickRaf( _:Float ):Void {
+			if (activeScene == null) { rafRunning = false; return; }
+			var lerp = dragging ? 0.65 : 0.28;
+			curScale += (targetScale - curScale) * lerp;
+			curTx += (targetTx - curTx) * lerp;
+			curTy += (targetTy - curTy) * lerp;
+
+			var done = Math.abs( targetScale - curScale ) < 0.0005 &&
+					   Math.abs( targetTx - curTx ) < 0.2 &&
+					   Math.abs( targetTy - curTy ) < 0.2;
+			if (done) {
+				curScale = targetScale;
+				curTx = targetTx;
+				curTy = targetTy;
+				rafRunning = false;
+				if (!dragging) activeScene.map.mouseChildren = true;
+			} else {
+				Browser.window.requestAnimationFrame( tickRaf );
+			}
+
+			if (Math.abs( curScale - 1.0 ) < 1e-4 && Math.abs( curTx ) < 0.2 && Math.abs( curTy ) < 0.2)
+				canvas.style.transform = "";
+			else
+				canvas.style.transform = "translate3d(" + curTx + "px," + curTy + "px,0) scale(" + curScale + ")";
+
+			activeScene.updateScaleBar( activeScene.scale * curScale );
+		}
+
+		inline function startRaf():Void {
+			if (activeScene != null) activeScene.map.mouseChildren = false;
+			if (!rafRunning) {
+				rafRunning = true;
+				Browser.window.requestAnimationFrame( tickRaf );
+			}
+		}
+
+		resetZoomFn = function() {
+			targetScale = 1.0;
+			targetTx = 0.0;
+			targetTy = 0.0;
+			startRaf();
+		};
+
+		inline function zoomAroundClient( cx:Float, cy:Float, factor:Float ):Void {
+			var nextScale = Math.max( 0.5, Math.min( 4.5, targetScale * factor ) );
+			var ratio = nextScale / targetScale;
+			targetTx = cx - (cx - targetTx) * ratio;
+			targetTy = cy - (cy - targetTy) * ratio;
+			targetScale = nextScale;
+			startRaf();
+		}
+
+		canvas.addEventListener( "wheel", function( e:Dynamic ) {
+			if (activeScene == null) return;
+			e.preventDefault();
+			var dy:Float = e.deltaY;
+			if (e.deltaMode == 1) dy *= 16.0;
+			dy = Math.max( -80.0, Math.min( 80.0, dy ) );
+			var speed = e.ctrlKey ? 0.011 : 0.0022;
+			var factor = Math.exp( -dy * speed );
+			zoomAroundClient( e.clientX, e.clientY, factor );
+		}, { passive: false } );
+
+		canvas.addEventListener( "mousedown", function( e:Dynamic ) {
+			if (e.button != 0) return;
+			dragging = true;
+			lastX = e.clientX;
+			lastY = e.clientY;
+			if (activeScene != null) activeScene.map.mouseChildren = false;
+		} );
+
+		Browser.window.addEventListener( "mousemove", function( e:Dynamic ) {
+			if (!dragging || activeScene == null) return;
+			var dx = e.clientX - lastX;
+			var dy = e.clientY - lastY;
+			lastX = e.clientX;
+			lastY = e.clientY;
+			targetTx += dx;
+			targetTy += dy;
+			startRaf();
+		} );
+
+		Browser.window.addEventListener( "mouseup", function( _:Dynamic ) {
+			if (dragging) {
+				dragging = false;
+				if (!rafRunning && activeScene != null) activeScene.map.mouseChildren = true;
+			}
+		} );
+
+		canvas.addEventListener( "dblclick", function( _:Dynamic ) {
+			if (resetZoomFn != null) resetZoomFn();
+		} );
+
+		canvas.addEventListener( "touchstart", function( e:Dynamic ) {
+			if (e.touches.length == 2) {
+				var dx = e.touches[0].clientX - e.touches[1].clientX;
+				var dy = e.touches[0].clientY - e.touches[1].clientY;
+				lastPinchDist = Math.sqrt( dx * dx + dy * dy );
+			} else if (e.touches.length == 1) {
+				lastTouchX = e.touches[0].clientX;
+				lastTouchY = e.touches[0].clientY;
+			}
+		}, { passive: true } );
+
+		canvas.addEventListener( "touchmove", function( e:Dynamic ) {
+			if (activeScene == null) return;
+			if (e.touches.length == 2) {
+				e.preventDefault();
+				var dx = e.touches[0].clientX - e.touches[1].clientX;
+				var dy = e.touches[0].clientY - e.touches[1].clientY;
+				var dist = Math.sqrt( dx * dx + dy * dy );
+				if (lastPinchDist > 1.0 && dist > 1.0) {
+					var mx = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+					var my = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+					zoomAroundClient( mx, my, dist / lastPinchDist );
+				}
+				lastPinchDist = dist;
+			} else if (e.touches.length == 1) {
+				e.preventDefault();
+				var dx = e.touches[0].clientX - lastTouchX;
+				var dy = e.touches[0].clientY - lastTouchY;
+				lastTouchX = e.touches[0].clientX;
+				lastTouchY = e.touches[0].clientY;
+				targetTx += dx;
+				targetTy += dy;
+				startRaf();
+			}
+		}, { passive: false } );
+	}
 	#end
 
 	private var scale(get,set) : Float;
@@ -638,12 +826,7 @@ class TownScene extends Scene {
 		title.y = 4;
 
 		#if html5
-		var scaleSvg = Browser.document.getElementById( "tc-scale-svg" );
-		if (scaleSvg != null) {
-			// ~15 feet per map unit -> 2000 ft = ~133.3 map units
-			var barPx = Std.int( Math.max( 110, Math.min( 260, 133.3 * scale ) ) );
-			scaleSvg.setAttribute( "width", Std.string( barPx ) );
-		}
+		updateScaleBar();
 		#end
 	}
 }

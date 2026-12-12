@@ -73,22 +73,39 @@ class CityMap extends Sprite {
 				if (fm.fields != null) {
 					for (f in fm.fields) {
 						var fColor = switch (f.tint) {
-							case 0: palette.foliage;
-							case 1: 0x9fb074;
-							case 2: 0xc7b67b;
-							default: 0x879964;
+							case 0: 0x735e41;	// rich dark tilled earth
+							case 1: 0xb59a4c;	// golden wheat/barley
+							case 2: 0x6d7a4a;	// olive/moss pasture
+							case 3: 0x8fa37a;	// pale sage orchard
+							case 4: 0x9e8d62;	// straw/harvested field
+							default: 0x847680;	// subtle heather/lavender crop
 						};
-						brush.setFill( groundLayer.graphics, fColor, 0.34 );
-						brush.noStroke( groundLayer.graphics );
+						brush.setFill( groundLayer.graphics, fColor, 0.56 );
+						brush.setStroke( groundLayer.graphics, 0x3b4d2b, Brush.THIN_STROKE * 1.1, false, 0.45 );
 						groundLayer.graphics.drawPolygon( f.shape );
 						groundLayer.graphics.endFill();
 					}
 				}
-				if (fm.hedgerows != null) {
-					brush.setStroke( groundLayer.graphics, palette.foliage, Brush.THIN_STROKE * 1.4, false, 0.55 );
+				if (fm.furrows != null && fm.furrows.length > 0) {
+					brush.setStroke( groundLayer.graphics, 0x3b3022, Brush.THIN_STROKE * 0.72, false, 0.34 );
+					for (fw in fm.furrows) {
+						groundLayer.graphics.moveToPoint( fw.a );
+						groundLayer.graphics.lineToPoint( fw.b );
+					}
+				}
+				if (fm.hedgerows != null && fm.hedgerows.length > 0) {
+					brush.setStroke( groundLayer.graphics, 0x455c33, Brush.NORMAL_STROKE * 1.65, false, 0.72 );
 					for (hr in fm.hedgerows) {
 						groundLayer.graphics.moveToPoint( hr.a );
 						groundLayer.graphics.lineToPoint( hr.b );
+					}
+				}
+				if (fm.hedges != null && fm.hedges.length > 0) {
+					for (hg in fm.hedges) {
+						var hFill = hg.isOrchard ? 0x5c7544 : 0x4b6337;
+						brush.setColor( groundLayer.graphics, hFill, 0x26331c, Brush.THIN_STROKE * 0.75, false, 0.88 );
+						groundLayer.graphics.drawCircle( hg.p.x, hg.p.y, hg.r );
+						groundLayer.graphics.endFill();
 					}
 				}
 			} else if (Std.isOfType( patch.ward, Park )) {

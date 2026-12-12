@@ -55,6 +55,7 @@ class Model {
 	public var innerWallNeeded	: Bool;
 	private var coastAngle		: Float;
 	private var riverAngle		: Null<Float>;
+	public var harborIsland		: Null<Patch>;
 
 	public static var WARDS:Array<Class<Ward>> = [
 		CraftsmenWard, CraftsmenWard, MerchantWard, CraftsmenWard, CraftsmenWard, Cathedral,
@@ -718,6 +719,33 @@ class Model {
 			bestCemetery.ward = new CemeteryWard( this, bestCemetery );
 		}
 
+		// 25% chance for coastal cities to spawn an offshore HarborWard island separated by a water channel
+		harborIsland = null;
+		if (coastNeeded && waterbody != null && waterbody.length >= 6 && nPatches >= 14 && Random.bool( 0.25 )) {
+			var maxDist = border.getRadius() * 2.4;
+			var islandCands = waterbody.filter( function( wp:Patch ) {
+				var area = Math.abs( wp.shape.square );
+				if (area < 70 || area > 3500 || wp.shape.compactness < 0.30) return false;
+				if (wp.shape.distance( center ) > maxDist) return false;
+				// Must not share an edge with any land patch so a real water channel separates it
+				var touchesLand = getNeighbours( wp ).some( function( n:Patch ) return !n.withinWater );
+				if (touchesLand) return false;
+				// Must be near the coast (at least one neighbor borders land)
+				return getNeighbours( wp ).some( function( nw:Patch )
+					return getNeighbours( nw ).some( function( nl:Patch ) return !nl.withinWater )
+				);
+			} );
+			if (islandCands.length > 0) {
+				var island = islandCands.min( function( wp:Patch ) return wp.shape.distance( center ) );
+				waterbody.remove( island );
+				island.withinWater = false;
+				island.withinCity = true;
+				island.withinWalls = false;
+				island.ward = new HarborWard( this, island );
+				harborIsland = island;
+			}
+		}
+
 		// Calculating radius and processing countryside
 		cityRadius = 0;
 		for (patch in patches)
@@ -728,7 +756,7 @@ class Model {
 				for (v in patch.shape)
 					cityRadius = Math.max( cityRadius, v.length );
 			else if (patch.ward == null)
-				patch.ward = Random.bool( 0.2 ) && patch.shape.compactness >= 0.7 ?
+				patch.ward = Random.bool( 0.78 ) ?
 					new Farm( this, patch ) :
 					new Ward( this, patch );
 	}
