@@ -79,7 +79,19 @@ class Topology {
 					n0.link( n1, Point.distance( v0, v1 ) );
 			}
 		}
+
+		// Streets cross the river only where a cell edge spans it; crossing costs extra,
+		// so streets share bridges rather than each making its own
+		if (model.bridgeLinks != null)
+			for (l in model.bridgeLinks) {
+				var a = l[0], b = l[1];
+				if (!pt2node.exists( a ) || !pt2node.exists( b ) || blocked.contains( a ) || blocked.contains( b ))
+					continue;
+				pt2node[a].link( pt2node[b], Point.distance( a, b ) + BRIDGE_COST );
+			}
 	}
+
+	private static inline var BRIDGE_COST = 4.0;
 
 	private function processPoint( v:Point ):Node {
 		var n:Node;
@@ -95,6 +107,8 @@ class Topology {
 	}
 
 	public function buildPath( from:Point, to:Point, exclude:Array<Node>=null ):Array<Point> {
+		if (!pt2node.exists( from ) || !pt2node.exists( to ))
+			return null;
 		var path = graph.aStar( pt2node[from], pt2node[to], exclude );
 		return path == null ? null : [for (n in path) node2pt[n]];
 	}

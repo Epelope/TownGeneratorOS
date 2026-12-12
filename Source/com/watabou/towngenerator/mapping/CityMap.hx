@@ -13,6 +13,7 @@ import openfl.text.TextFieldAutoSize;
 import openfl.text.TextFormat;
 import openfl.text.TextFormatAlign;
 
+import com.watabou.geom.GeomUtils;
 import com.watabou.geom.Polygon;
 
 import com.watabou.towngenerator.wards.*;
@@ -277,38 +278,12 @@ class CityMap extends Sprite {
 		buildLabels( model );
 	}
 
+	// The shoreline is part of the model; the map just draws it
 	public static function computeCoastPolylines( model:Model ):{rawVerts:Int, perturbedVerts:Int, lines:Array<Array<Point>>} {
-		var lines:Array<Array<Point>> = [];
-		var rawVerts = 0;
-		var perturbedVerts = 0;
-		if (model != null && model.waterbody != null && model.waterbody.length > 0) {
-			for (wp in model.waterbody) {
-				wp.shape.forEdge( function( v0:Point, v1:Point ) {
-					var n = model.getNeighbour( wp, v0 );
-					if (n == null || !n.withinWater) {
-						rawVerts += 2;
-						var dx = v1.x - v0.x;
-						var dy = v1.y - v0.y;
-						var len = Math.sqrt( dx * dx + dy * dy );
-						var segs = len > 12.0 ? 4 : (len > 5.0 ? 3 : 2);
-						var nx = len > 1e-4 ? -dy / len : 0.0;
-						var ny = len > 1e-4 ? dx / len : 0.0;
-						var poly:Array<Point> = [v0];
-						for (k in 1...segs) {
-							var t = k / segs;
-							var px = v0.x + dx * t;
-							var py = v0.y + dy * t;
-							var jitter = Math.sin( px * 0.41 + py * 0.67 ) * Math.min( 1.8, len * 0.10 );
-							poly.push( new Point( px + nx * jitter, py + ny * jitter ) );
-						}
-						poly.push( v1 );
-						perturbedVerts += poly.length;
-						lines.push( poly );
-					}
-				} );
-			}
-		}
-		return {rawVerts: rawVerts, perturbedVerts: perturbedVerts, lines: lines};
+		var lines = model != null && model.coastline != null ? model.coastline : [];
+		var n = 0;
+		for (l in lines) n += l.length;
+		return {rawVerts: n, perturbedVerts: n, lines: lines};
 	}
 
 	private function drawWater( g:Graphics, model:Model ):Void {
@@ -377,80 +352,11 @@ class CityMap extends Sprite {
 		drawMooredShips( g, model, hasSea, hasRiver );
 	}
 
-	public static function isWaterPoint( pt:Point, model:Model ):Bool {
-		if (model == null) return false;
-		if (model.waterbody != null) {
-			for (wp in model.waterbody)
-				if (com.watabou.towngenerator.building.Building.pointInPolygon( pt, wp.shape ))
-					return true;
-		}
-		if (model.river != null && model.river.length >= 2) {
-			if (model.distToRiver( pt ) < model.riverWidth * 0.44)
-				return true;
-		}
-		return false;
-	}
+	public static function isWaterPoint( pt:Point, model:Model ):Bool
+		return model != null && model.isWaterPoint( pt );
 
-	public static function computeMooredShips( model:Model ):Array<{p:Point, ang:Float}> {
-		var spots:Array<{p:Point, ang:Float}> = [];
-		var hasSea = model.waterbody != null && model.waterbody.length > 0;
-		var hasRiver = model.river != null && model.river.length >= 2;
-
-		// Near HarborWard piers
-		for (patch in model.patches) {
-			if (patch.ward != null && Std.isOfType( patch.ward, HarborWard )) {
-				var hw:HarborWard = cast patch.ward;
-				if (hw.piers != null) {
-					for (pier in hw.piers) {
-						var c = pier.centroid;
-						var ang = Ward.longestEdgeAngle( pier );
-						var off = new Point( Math.cos( ang + Math.PI * 0.5 ) * 1.4, Math.sin( ang + Math.PI * 0.5 ) * 1.4 );
-						var cand = c.add( off );
-						if (isWaterPoint( cand, model ))
-							spots.push( {p: cand, ang: ang} );
-						else if (isWaterPoint( c, model ))
-							spots.push( {p: c, ang: ang} );
-					}
-				}
-			}
-		}
-
-		// Along coastal waterbody edges near city
-		if (hasSea) {
-			for (wp in model.waterbody) {
-				var c = wp.shape.centroid;
-				if (Point.distance( c, model.center ) < model.cityRadius * 1.45 && Math.abs( wp.shape.square ) > 45.0) {
-					var h = Math.sin( c.x * 0.91 + c.y * 0.47 );
-					if (h > 0.15 && isWaterPoint( c, model ))
-						spots.push( {p: c, ang: h * Math.PI} );
-				}
-			}
-		}
-
-		// Along river channel away from bridges
-		if (hasRiver && model.river.length >= 3) {
-			for (i in 1...(model.river.length - 1)) {
-				if (i % 2 != 0) continue;
-				var rp = model.river[i];
-				var clearBridge = true;
-				if (model.bridges != null) {
-					for (br in model.bridges) {
-						if (Point.distance( rp, br.start ) < 4.5 || Point.distance( rp, br.end ) < 4.5) {
-							clearBridge = false;
-							break;
-						}
-					}
-				}
-				if (clearBridge && isWaterPoint( rp, model )) {
-					var dir = model.river[i + 1].subtract( model.river[i - 1] );
-					spots.push( {p: rp, ang: Math.atan2( dir.y, dir.x )} );
-				}
-			}
-		}
-
-		var maxShips = Std.int( Math.min( 18, spots.length ) );
-		return spots.slice( 0, maxShips );
-	}
+	public static function computeMooredShips( model:Model ):Array<{p:Point, ang:Float}>
+		return model != null && model.ships != null ? model.ships : [];
 
 	private function drawMooredShips( g:Graphics, model:Model, hasSea:Bool, hasRiver:Bool ):Void {
 		var ships = computeMooredShips( model );
@@ -868,33 +774,18 @@ class CityMap extends Sprite {
 		}
 	}
 
+	// River gates are wall stretches the model found spanning the river; towers stand on the banks
 	public static function computeWaterGates( wall:CurtainWall, model:Model ):Array<{hit:Point, t1:Point, t2:Point, rDir:Point, rPerp:Point, halfRiv:Float}> {
 		var gates:Array<{hit:Point, t1:Point, t2:Point, rDir:Point, rPerp:Point, halfRiv:Float}> = [];
-		if (wall == null || model == null || model.river == null || model.river.length < 2) return gates;
-		var len = wall.shape.length;
-		var halfRiv = model.riverWidth * 0.5 + 0.45;
-		for (i in 0...len) {
-			if (!wall.segments[i]) continue;
-			var a = wall.shape[i];
-			var b = wall.shape[(i + 1) % len];
-			for (ri in 0...(model.river.length - 1)) {
-				var r0 = model.river[ri];
-				var r1 = model.river[ri + 1];
-				var denom = (a.x - b.x) * (r0.y - r1.y) - (a.y - b.y) * (r0.x - r1.x);
-				if (Math.abs( denom ) < 1e-6) continue;
-				var t = ((a.x - r0.x) * (r0.y - r1.y) - (a.y - r0.y) * (r0.x - r1.x)) / denom;
-				var u = -((a.x - b.x) * (a.y - r0.y) - (a.y - b.y) * (a.x - r0.x)) / denom;
-				if (t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0) {
-					var hit = new Point( a.x + t * (b.x - a.x), a.y + t * (b.y - a.y) );
-					var rDir = r1.subtract( r0 );
-					if (rDir.length < 1e-4) continue;
-					rDir.normalize( 1.0 );
-					var rPerp = new Point( -rDir.y, rDir.x );
-					var t1 = hit.add( rPerp.scale( halfRiv ) );
-					var t2 = hit.subtract( rPerp.scale( halfRiv ) );
-					gates.push( {hit: hit, t1: t1, t2: t2, rDir: rDir, rPerp: rPerp, halfRiv: halfRiv} );
-				}
-			}
+		if (wall == null || model == null || model.waterGates == null) return gates;
+		for (wg in model.waterGates) {
+			if (wg.wall != wall || !wg.standing) continue;
+			var rPerp = wg.b.subtract( wg.a );
+			var half = rPerp.length / 2;
+			if (half < 1e-4) continue;
+			rPerp.normalize( 1.0 );
+			gates.push( {hit: GeomUtils.interpolate( wg.a, wg.b, 0.5 ), t1: wg.a, t2: wg.b,
+				rDir: new Point( -rPerp.y, rPerp.x ), rPerp: rPerp, halfRiv: half} );
 		}
 		return gates;
 	}

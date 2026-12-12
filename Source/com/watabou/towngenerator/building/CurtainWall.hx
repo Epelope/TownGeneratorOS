@@ -32,7 +32,7 @@ class CurtainWall {
 			if (real) {
 				var smoothFactor = Math.min( 1, 40 / patches.length );
 				shape.set( [for (v in shape)
-					reserved.contains( v ) ? v : shape.smoothVertex( v, smoothFactor )
+					reserved.contains( v ) ? v : model.dryMove( v, shape.smoothVertex( v, smoothFactor ) )
 				] );
 			}
 		}
@@ -79,23 +79,27 @@ class CurtainWall {
 						var out = new Point( wall.y, -wall.x );
 
 						var farthest = outer.shape.max( function( v:Point )
-							if (shape.contains( v ) || reserved.contains( v ))
+							if (shape.contains( v ) || reserved.contains( v ) || !model.chordInside( outer.shape, gate, v ))
 								return Math.NEGATIVE_INFINITY;
 							else {
 								var dir = v.subtract( gate );
 								return dir.dot( out ) / dir.length;
 							}
 						);
+						// No straight cut stays on this ward's land (a curved shore in the way): leave it whole
+						var canSplit = !shape.contains( farthest ) && !reserved.contains( farthest ) && model.chordInside( outer.shape, gate, farthest );
 
-						var newPatches = [for (half in outer.shape.split( gate, farthest )) new Patch( half )];
+						var newPatches = !canSplit ? [] : [for (half in outer.shape.split( gate, farthest )) new Patch( half )];
 						for (np in newPatches) {
 							np.withinCity = outer.withinCity;
 							np.withinWalls = outer.withinWalls;
 							np.isCore = outer.isCore;
 						}
-						model.patches.replace( outer, newPatches );
-						if (model.inner.contains( outer ))
-							model.inner.replace( outer, newPatches );
+						if (canSplit) {
+							model.patches.replace( outer, newPatches );
+							if (model.inner.contains( outer ))
+								model.inner.replace( outer, newPatches );
+						}
 					}
 				}
 			}
@@ -119,17 +123,26 @@ class CurtainWall {
 		// Smooth further sections of the wall with gates
 		if (real)
 			for (gate in gates)
-				gate.set( shape.smoothVertex( gate  ) );
+				gate.set( model.dryMove( gate, shape.smoothVertex( gate ) ) );
 	}
 
-	public function buildTowers( maxSpan:Float=16.0 ) {
+	// shorePoints: wall points that only trace a shore or river bank; they get towers by spacing, not one each
+	public function buildTowers( maxSpan:Float=16.0, ?shorePoints:Map<Point, Bool> ) {
 		towers = [];
 		if (real) {
 			var len = shape.length;
+			var sinceLast = Math.POSITIVE_INFINITY;
 			for (i in 0...len) {
 				var t = shape[i];
-				if (!gates.contains( t ) && (segments[(i + len - 1) % len] || segments[i]))
-					towers.push( t );
+				if (i > 0) sinceLast += Point.distance( shape[i - 1], t );
+				if (gates.contains( t ) || !(segments[(i + len - 1) % len] || segments[i]))
+					continue;
+				var onShore = shorePoints != null && shorePoints.exists( t ) &&
+					shorePoints.exists( shape[(i + len - 1) % len] ) && shorePoints.exists( shape[(i + 1) % len] );
+				if (onShore && sinceLast < maxSpan * 0.75)
+					continue;
+				towers.push( t );
+				sinceLast = 0;
 			}
 
 			// Add intermediate flanking towers along long straight curtain wall spans

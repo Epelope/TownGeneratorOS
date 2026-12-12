@@ -26,6 +26,10 @@ Leave out `--out` to print to stdout. Settings left out are chosen at random by 
 | `size` | 6 to 40 districts (Watabou-style size) |
 | `seed` | fixed seed: the same settings always give the same town |
 | `citadel`, `plaza`, `walls`, `inner_wall`, `coast`, `river` | 1 or 0 |
+| `coast_dir` | compass bearing in degrees (0 = north, 90 = east) from the town to the sea |
+| `river_dir` | compass bearing the river flows towards. With a coast it always flows into the sea |
+
+The sea and river are laid out before the walls and streets, so these set where they are, not a rotation afterwards.
 
 ## Export many towns in one run
 
@@ -57,7 +61,8 @@ A `FeatureCollection` with the town centre at (0, 0), y pointing north, and unit
 | `towers`, `gates` | towers with `radius`, `corner`; gates with `name` |
 | `rivers`, `planks` | river; bridges with `style` |
 | `labels` | text the map shows: `kind` city, district (`priority`), gate, street (`angle`), landmark |
-| `water`, `coast`, `ships`, `waterGates` | sea cells, the drawn coastline, moored ships (`angle`), river gates in the walls |
+| `water`, `coast`, `ships`, `waterGates` | sea, the shoreline the land was cut along, moored ships (`angle`), river gates in the walls (LineStrings with `standing` and `wall`: outer, inner or castle) |
+| `riverbed` | the river's water surface between its banks, as cut out of the land |
 
 ### Watabou-compatible summary
 

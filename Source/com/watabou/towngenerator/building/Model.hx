@@ -12,6 +12,7 @@ import com.watabou.utils.MathUtils;
 import com.watabou.utils.Random;
 
 import com.watabou.towngenerator.wards.*;
+import com.watabou.towngenerator.building.WaterCut;
 
 using com.watabou.utils.PointExtender;
 using com.watabou.utils.ArrayExtender;
@@ -53,6 +54,7 @@ class Model {
 	public var riverNeeded		: Bool;
 	public var innerWallNeeded	: Bool;
 	private var coastAngle		: Float;
+	private var riverAngle		: Null<Float>;
 
 	public static var WARDS:Array<Class<Ward>> = [
 		CraftsmenWard, CraftsmenWard, MerchantWard, CraftsmenWard, CraftsmenWard, Cathedral,
@@ -99,7 +101,29 @@ class Model {
 	public var riverWidth	: Float;
 	public var bridges		: Array<Bridge>;
 
-	public function new( nPatches=-1, seed=-1, ?citadelOpt:Null<Bool>, ?plazaOpt:Null<Bool>, ?wallsOpt:Null<Bool>, ?coastOpt:Null<Bool>, ?riverOpt:Null<Bool>, ?innerWallOpt:Null<Bool> ) {
+	// River water cut out of the cells (waterbody is the sea)
+	public var riverbed		: Array<Patch>;
+	// Shoreline between sea and land, as polylines
+	public var coastline	: Array<Array<Point>>;
+	// Wall stretches that cross the river
+	public var waterGates	: Array<{wall:CurtainWall, a:Point, b:Point, standing:Bool}>;
+	public var ships		: Array<{p:Point, ang:Float}>;
+
+	private var coastCut	: WaterCutter;
+	private var riverLine	: CurveLine;
+	private var innerWater	: Array<Patch>;
+	private var cellRank	: Map<Patch, Int>;
+	private var innerCells	: Int;
+	private var waterVerts	: Map<Point, Bool>;
+	private var seaEdges	: Map<Point, Array<Point>>;
+	private var riverEdges	: Map<Point, Array<Point>>;
+	// Cell edges that span the river from bank to bank: the only places a street can cross
+	public var bridgeLinks	: Array<Array<Point>>;
+
+	// coastAngleOpt: direction from the town to the sea; riverAngleOpt: direction the river flows
+	// (with a coast, it flows along that line towards the sea).
+	// Both in radians in map coordinates (x east, y down).
+	public function new( nPatches=-1, seed=-1, ?citadelOpt:Null<Bool>, ?plazaOpt:Null<Bool>, ?wallsOpt:Null<Bool>, ?coastOpt:Null<Bool>, ?riverOpt:Null<Bool>, ?innerWallOpt:Null<Bool>, ?coastAngleOpt:Null<Float>, ?riverAngleOpt:Null<Float> ) {
 
 		if (seed > 0) Random.reset( seed );
 		this.nPatches = nPatches != -1 ? nPatches : 15;
@@ -110,7 +134,9 @@ class Model {
 		coastNeeded		= coastOpt != null ? coastOpt : Random.bool( 0.5 );
 		riverNeeded		= riverOpt != null ? riverOpt : true;
 		innerWallNeeded	= innerWallOpt != null ? innerWallOpt : (this.nPatches >= 15);
-		coastAngle		= Random.float() * 2 * Math.PI;
+		var randomAngle	= Random.float() * 2 * Math.PI;
+		coastAngle		= coastAngleOpt != null ? coastAngleOpt : randomAngle;
+		riverAngle		= riverAngleOpt;
 
 		do try {
 			build();
@@ -127,25 +153,36 @@ class Model {
 		waterbody = [];
 		river = [];
 		bridges = [];
+		riverbed = [];
+		innerWater = [];
+		coastline = [];
+		waterGates = [];
+		ships = [];
+		bridgeLinks = [];
+		coastCut = null;
+		riverLine = null;
 		riverWidth = Ward.MAIN_STREET * (2.5 + Random.float() * 1.5);
 		innerWall = null;
 		corePatches = [];
 
+		// The sea and river are laid out first, so walls, streets and blocks are built around them
 		buildPatches();
 		optimizeJunctions();
+		cutWater();
 		buildWalls();
 		buildStreets();
 		// Build towers after buildStreets() so street smoothing at gates cannot shift vertices behind towers
 		if (innerWall != null)
-			innerWall.buildTowers( 22.0 );
+			innerWall.buildTowers( 22.0, waterVerts );
 		if (wall != null)
-			wall.buildTowers( 16.0 );
+			wall.buildTowers( 16.0, waterVerts );
 		if (citadel != null)
-			cast( citadel.ward, Castle ).wall.buildTowers( 16.0 );
-		if (riverNeeded)
-			buildRiver();
+			cast( citadel.ward, Castle ).wall.buildTowers( 16.0, waterVerts );
+		buildBridges();
+		findWaterGates();
 		createWards();
 		buildGeometry();
+		ships = findMooredShips();
 		generateNames();
 	}
 
@@ -184,25 +221,27 @@ class Model {
 			var refIdx = Std.int( Math.min( nPatches, patches.length - 1 ) );
 			var estRadius = patches[refIdx].shape.center.length;
 			var coastOffset = estRadius * (0.45 + Random.float() * 0.45);
+			var ph = coastAngle;
+			function wobble( s:Float ):Float
+				return Math.sin( s * 0.05 + ph ) * (estRadius * 0.12) + Math.sin( s * 0.13 + ph * 2.3 ) * (estRadius * 0.035);
+			// The central cell stays on land
+			for (v in patches[0].shape)
+				coastOffset = Math.max( coastOffset,
+					v.x * coastDir.x + v.y * coastDir.y + wobble( v.x * coastNormal.x + v.y * coastNormal.y ) + 4 );
 
-			for (i in 1...patches.length) {
-				var p = patches[i];
-				var c = p.shape.center;
-				var proj = c.x * coastDir.x + c.y * coastDir.y;
-				var perp = c.x * coastNormal.x + c.y * coastNormal.y;
-				var wobble = Math.sin( perp * 0.05 + coastAngle ) * (estRadius * 0.12);
-				if (proj + wobble > coastOffset) {
-					p.withinWater = true;
-					waterbody.push( p );
-				}
-			}
+			// The shoreline is the curve proj + wobble(perp) = offset; the sea lies beyond it
+			coastCut = {
+				f: function( p:Point ) return p.x * coastDir.x + p.y * coastDir.y + wobble( p.x * coastNormal.x + p.y * coastNormal.y ) - coastOffset,
+				param: function( p:Point ) return p.x * coastNormal.x + p.y * coastNormal.y,
+				at: function( s:Float ) return coastDir.scale( coastOffset - wobble( s ) ).add( coastNormal.scale( s ) ),
+				step: 2.5
+			};
 		}
 
-		var landPatches = patches.filter( function( p:Patch ) return !p.withinWater );
+		var landPatches = coastCut == null ? patches :
+			patches.filter( function( p:Patch ) return p == patches[0] || coastCut.f( p.shape.center ) <= 0 );
 		if (landPatches.length < nPatches + 2) {
-			for (p in waterbody)
-				p.withinWater = false;
-			waterbody = [];
+			coastCut = null;
 			landPatches = patches;
 		}
 
@@ -229,19 +268,25 @@ class Model {
 
 	private function buildWalls():Void {
 		var reserved = citadel != null ? citadel.shape.copy() : [];
+		// Shore and bank points stay where the water put them
+		for (w in waterbody.concat( riverbed ))
+			for (v in w.shape)
+				if (!reserved.contains( v ))
+					reserved.push( v );
 
 		if (innerWallNeeded && nPatches >= 15) {
 			var coreCount = Math.round( nPatches * (0.35 + Random.float() * 0.15) );
 			if (coreCount < 3) coreCount = 3;
-			corePatches = inner.slice( 0, coreCount );
+			corePatches = inner.filter( function( p:Patch ) return cellRank.get( p ) < coreCount );
 			for (p in corePatches)
 				p.isCore = true;
+			var coreWater = innerWater.filter( function( p:Patch ) return cellRank.get( p ) < coreCount );
 
-			innerWall = new CurtainWall( true, this, corePatches, reserved );
+			innerWall = new CurtainWall( true, this, corePatches.concat( coreWater ), reserved );
 			degradeInnerWall();
 		}
 
-		border = new CurtainWall( wallsNeeded, this, inner, reserved );
+		border = new CurtainWall( wallsNeeded, this, inner.concat( innerWater ), reserved );
 		if (wallsNeeded) {
 			wall = border;
 		}
@@ -249,6 +294,8 @@ class Model {
 		var radius = border.getRadius();
 		patches = patches.filter( function( p:Patch ) return p.shape.distance( center ) < radius * 3 );
 		waterbody = waterbody.filter( function( p:Patch ) return patches.contains( p ) );
+		riverbed = riverbed.filter( function( p:Patch ) return patches.contains( p ) );
+		findCoastline();
 
 		gates = border.gates;
 		if (innerWall != null)
@@ -318,6 +365,8 @@ class Model {
 		do {
 			result.push( A[index] );
 			index = A.indexOf( B[index] );
+			if (index == -1 || result.length > A.length)
+				throw new Error( "Broken outline!" );
 		} while (index != 0);
 
 		return result;
@@ -334,7 +383,8 @@ class Model {
 		function smoothStreet( street:Street ):Void {
 			var smoothed = street.smoothVertexEq( 3 );
 			for (i in 1...street.length-1)
-				street[i].set( smoothed[i] );
+				if (!waterVerts.exists( street[i] ))
+					street[i].set( dryMove( street[i], smoothed[i] ) );
 		}
 
 		topology = new Topology( this );
@@ -651,14 +701,14 @@ class Model {
 
 		// Cemetery strictly outside walls (or on outer edge if unwalled)
 		var cemeteryCandidates = patches.filter( function( p:Patch ) {
-			if (p.ward != null || p.withinCity) return false;
+			if (p.ward != null || p.withinCity || p.withinWater) return false;
 			if (wall != null && p.withinWalls) return false;
 			if (waterbody != null && waterbody.contains( p )) return false;
 			return getNeighbours( p ).some( function( n:Patch ) return n.withinCity );
 		} );
 		if (cemeteryCandidates.length == 0) {
 			cemeteryCandidates = patches.filter( function( p:Patch )
-				return p.ward == null && !p.withinCity && (wall == null || !p.withinWalls) && (waterbody == null || !waterbody.contains( p ))
+				return p.ward == null && !p.withinCity && !p.withinWater && (wall == null || !p.withinWalls)
 			);
 		}
 		if (cemeteryCandidates.length > 0) {
@@ -683,18 +733,115 @@ class Model {
 					new Ward( this, patch );
 	}
 
-	private function buildRiver():Void {
-		var radius = border.getRadius();
-		var extent = radius * 3.1;
+	private function buildBridges():Void {
+		bridges = [];
+		if (bridgeLinks.length == 0) return;
 
-		var dir:Point;
-		if (waterbody.length > 0) {
-			dir = new Point( Math.cos( coastAngle ), Math.sin( coastAngle ) );
-		} else {
-			var a = Random.float() * Math.PI * 2;
-			dir = new Point( Math.cos( a ), Math.sin( a ) );
+		var isLink = new Map<Point, Array<Point>>();
+		for (l in bridgeLinks) {
+			if (!isLink.exists( l[0] )) isLink.set( l[0], [] );
+			if (!isLink.exists( l[1] )) isLink.set( l[1], [] );
+			isLink.get( l[0] ).push( l[1] );
+			isLink.get( l[1] ).push( l[0] );
 		}
+
+		for (artery in arteries)
+			for (i in 0...artery.length - 1) {
+				var a0 = artery[i];
+				var a1 = artery[i + 1];
+				var l = isLink.get( a0 );
+				if (l == null || l.indexOf( a1 ) == -1) continue;
+
+				var bDir = a1.subtract( a0 );
+				if (bDir.length < 0.001) continue;
+				bDir.normalize( 1 );
+				// From quay to quay, a little past each bank
+				var pStart = a0.subtract( bDir.scale( 0.55 ) );
+				var pEnd = a1.add( bDir.scale( 0.55 ) );
+				var pt = GeomUtils.interpolate( a0, a1, 0.5 );
+				var startBank = nearestRiverDir( pStart );
+				var endBank = nearestRiverDir( pEnd );
+				var span = Point.distance( pStart, pEnd );
+
+				var inCity = border != null && pointInPolygon( pt, border.shape );
+				var nearGate = false;
+				if (gates != null) {
+					for (gPt in gates) {
+						if (Point.distance( pt, gPt ) < 10.0) {
+							nearGate = true;
+							break;
+						}
+					}
+				}
+				var plazaPos = plaza != null ? plaza.shape.center : center;
+				var nearCore = Point.distance( pt, plazaPos ) < border.getRadius() * 0.52;
+
+				var style:BridgeStyle = if (!inCity) {
+					WoodenTimber;
+				} else if (nearGate) {
+					FortifiedBridge;
+				} else if (nearCore || (span > riverWidth * 1.15 && Random.bool( 0.55 ))) {
+					MarketBridge;
+				} else {
+					StoneArch;
+				}
+
+				var width = switch (style) {
+					case WoodenTimber: Ward.MAIN_STREET * 0.85;
+					case MarketBridge: Ward.MAIN_STREET * 1.95;
+					case FortifiedBridge: Ward.MAIN_STREET + 0.7;
+					case StoneArch: Ward.MAIN_STREET + 0.5;
+				};
+
+				// Generate a slightly wavy/bowed bridge centerline path
+				var chord = pEnd.subtract( pStart );
+				var u = chord.clone();
+				if (u.length > 0.001) u.normalize( 1 ) else u = bDir.clone();
+				var nVec = new Point( -u.y, u.x );
+				var bowScale = style == MarketBridge ? 0.45 : 1.0;
+				var bowAmp = (Random.float() - 0.5) * Math.min( 2.0, span * 0.13 ) * bowScale;
+				var sAmp = (Random.float() - 0.5) * Math.min( 1.1, span * 0.08 ) * bowScale;
+
+				var nPts = 9;
+				var path:Array<Point> = [];
+				for (k in 0...nPts) {
+					var tk = k / (nPts - 1);
+					var basePt = GeomUtils.interpolate( pStart, pEnd, tk );
+					var lat = Math.sin( tk * Math.PI ) * bowAmp + Math.sin( tk * Math.PI * 2 ) * sAmp;
+					path.push( basePt.add( nVec.scale( lat ) ) );
+				}
+
+				bridges.push( {
+					start: pStart,
+					end: pEnd,
+					path: path,
+					startBankDir: startBank,
+					endBankDir: endBank,
+					width: width,
+					style: style
+				} );
+			}
+	}
+
+	// ---------- water ----------
+
+	private static inline var SEA = 1;
+	private static inline var RIVER = 2;
+
+	// Too small or thin to build on: left to the water instead
+	private static function isSliver( shape:Array<Point> ):Bool {
+		var poly:Polygon = shape;
+		var area = Math.abs( poly.square );
+		return area < 16 || area / poly.perimeter < 0.7;
+	}
+
+	// The river's centre line, laid out before anything else is built
+	private function riverCentre( radius:Float ):Array<Point> {
+		var randomAngle = Random.float() * Math.PI * 2;
+		var a = riverAngle != null ? riverAngle : (coastCut != null ? coastAngle : randomAngle);
+		var dir = new Point( Math.cos( a ), Math.sin( a ) );
 		var normal = new Point( -dir.y, dir.x );
+		var extent = radius * 3.1;
 
 		var side = Random.bool() ? 1.0 : -1.0;
 		var midOffset = side * radius * (0.25 + Random.float() * 0.45);
@@ -702,13 +849,20 @@ class Model {
 		var pStart = dir.scale( -extent ).add( normal.scale( midOffset + (Random.float() - 0.5) * radius * 0.8 ) );
 		var pEnd = dir.scale( extent ).add( normal.scale( midOffset + (Random.float() - 0.5) * radius * 0.8 ) );
 
-		var ctrl:Array<Point> = [];
 		var nCtrl = 19;
 		var phase1 = Random.float() * Math.PI * 2;
 		var phase2 = Random.float() * Math.PI * 2;
 		var amp1 = radius * (0.20 + Random.float() * 0.16);
 		var amp2 = radius * (0.07 + Random.float() * 0.06);
 
+		// Keep clear of the central cell (the plaza or the central junction)
+		var c0 = patches[0].shape;
+		var cc = c0.center;
+		var clear = 0.0;
+		for (v in c0) clear = Math.max( clear, Point.distance( v, cc ) );
+		clear += riverWidth / 2 + 4;
+
+		var ctrl:Array<Point> = [];
 		for (i in 0...nCtrl) {
 			var t = i / (nCtrl - 1);
 			var u = 1 - t;
@@ -720,169 +874,382 @@ class Model {
 			var offset = (Math.sin( t * Math.PI * 5.5 + phase1 ) * amp1 +
 						  Math.sin( t * Math.PI * 11.0 + phase2 ) * amp2) * env;
 			pt = pt.add( normal.scale( offset ) );
-
-			if (plaza != null) {
-				var pc = plaza.shape.center;
-				var d = Point.distance( pt, pc );
-				var minD = riverWidth + 8;
-				if (d < minD && d > 0.001)
-					pt = pc.add( pt.subtract( pc ).norm( minD ) );
-			}
-			if (citadel != null) {
-				var cc = citadel.shape.center;
-				var d = Point.distance( pt, cc );
-				var minD = riverWidth + 10;
-				if (d < minD && d > 0.001)
-					pt = cc.add( pt.subtract( cc ).norm( minD ) );
-			}
-
+			var d = Point.distance( pt, cc );
+			if (d < clear && d > 0.001)
+				pt = cc.add( pt.subtract( cc ).norm( clear ) );
 			ctrl.push( pt );
 		}
 
-		// Smooth the river polyline using Chaikin's corner-cutting
 		var pts = ctrl;
-		for (iter in 0...3) {
+		for (iter in 0...4) {
 			var next:Array<Point> = [pts[0]];
 			for (i in 0...pts.length - 1) {
-				var a = pts[i];
-				var b = pts[i + 1];
-				next.push( GeomUtils.interpolate( a, b, 0.25 ) );
-				next.push( GeomUtils.interpolate( a, b, 0.75 ) );
+				next.push( GeomUtils.interpolate( pts[i], pts[i + 1], 0.25 ) );
+				next.push( GeomUtils.interpolate( pts[i], pts[i + 1], 0.75 ) );
 			}
 			next.push( pts[pts.length - 1] );
 			pts = next;
 		}
-		river = pts;
 
-		// Detect intersections between arteries (streets + roads) and the river
-		bridges = [];
-		for (artery in arteries) {
-			for (i in 0...artery.length - 1) {
-				var a0 = artery[i];
-				var a1 = artery[i + 1];
-				for (j in 0...river.length - 1) {
-					var r0 = river[j];
-					var r1 = river[j + 1];
-					var t = GeomUtils.intersectLines(
-						a0.x, a0.y, a1.x - a0.x, a1.y - a0.y,
-						r0.x, r0.y, r1.x - r0.x, r1.y - r0.y
-					);
-					if (t != null && t.x >= 0 && t.x <= 1 && t.y >= 0 && t.y <= 1) {
-						var pt = new Point(
-							a0.x + (a1.x - a0.x) * t.x,
-							a0.y + (a1.y - a0.y) * t.x
-						);
+		// Run straight on past the ends so every cell it reaches is cut cleanly
+		var d0 = pts[0].subtract( pts[1] );
+		d0.normalize( radius * 3 );
+		var d1 = pts[pts.length - 1].subtract( pts[pts.length - 2] );
+		d1.normalize( radius * 3 );
+		pts.unshift( pts[0].add( d0 ) );
+		pts.push( pts[pts.length - 1].add( d1 ) );
 
-						// Skip if crossing is inside waterbody
-						var inWater = false;
-						for (wp in waterbody)
-							if (pointInPolygon( pt, wp.shape )) {
-								inWater = true;
-								break;
-							}
-						if (inWater) continue;
+		// A river runs into the sea, never out of it
+		if (coastCut != null && coastCut.f( pts[0] ) > coastCut.f( pts[pts.length - 1] ))
+			pts.reverse();
+		return pts;
+	}
 
-						// Deduplicate nearby crossings
-						var dup = false;
-						for (br in bridges) {
-							var midBr = GeomUtils.interpolate( br.start, br.end, 0.5 );
-							if (Point.distance( pt, midBr ) < riverWidth * 1.5) {
-								dup = true;
-								break;
-							}
-						}
-						if (dup) continue;
+	// Cuts the sea and the river out of the cells. Each cell becomes land, sea and river pieces
+	// that share their edges, so the shore and banks are real edges of the town's layout.
+	private function cutWater():Void {
+		var rankOf = new Map<Patch, Int>();
+		for (i in 0...inner.length) rankOf.set( inner[i], i );
+		innerCells = inner.length;
 
-						var bDir = a1.subtract( a0 );
-						var rDir = r1.subtract( r0 );
-						if (bDir.length > 0.001 && rDir.length > 0.001) {
-							bDir.normalize( 1 );
-							rDir.normalize( 1 );
-							var sinAng = Math.abs( bDir.x * rDir.y - bDir.y * rDir.x );
-							var fallbackHalf = (riverWidth * 0.55) / Math.max( 0.45, sinAng ) + 1.1;
-							var targetBankDist = riverWidth * 0.52 + 0.55;
+		var coastWC = coastCut != null ? new WaterCut( coastCut ) : null;
 
-							var pStart = findBankPoint( pt, bDir.scale( -1 ), targetBankDist, fallbackHalf );
-							var pEnd = findBankPoint( pt, bDir, targetBankDist, fallbackHalf );
-							var startBank = nearestRiverDir( pStart );
-							var endBank = nearestRiverDir( pEnd );
-							var span = Point.distance( pStart, pEnd );
+		var line:CurveLine = null;
+		var leftWC:WaterCut = null;
+		var rightWC:WaterCut = null;
+		if (riverNeeded) {
+			var refIdx = Std.int( Math.min( nPatches, patches.length - 1 ) );
+			line = new CurveLine( riverCentre( patches[refIdx].shape.center.length ) );
+			riverLine = line;
+			leftWC = new WaterCut( line.bank( riverWidth / 2, -1, 2.5 ) );
+			rightWC = new WaterCut( line.bank( riverWidth / 2, 1, 2.5 ) );
+		}
 
-							var inCity = border != null && pointInPolygon( pt, border.shape );
-							var nearGate = false;
-							if (gates != null) {
-								for (gPt in gates) {
-									if (Point.distance( pt, gPt ) < 10.0) {
-										nearGate = true;
-										break;
-									}
-								}
-							}
-							var plazaPos = plaza != null ? plaza.shape.center : center;
-							var nearCore = cityRadius > 0 && Point.distance( pt, plazaPos ) < cityRadius * 0.52;
+		var newPatches:Array<Patch> = [];
+		var newInner:Array<Patch> = [];
+		waterbody = [];
+		riverbed = [];
+		innerWater = [];
+		cellRank = new Map();
+		var citadelCut = false;
 
-							var style:BridgeStyle = if (!inCity) {
-								WoodenTimber;
-							} else if (nearGate) {
-								FortifiedBridge;
-							} else if (nearCore || (span > riverWidth * 1.15 && Random.bool( 0.55 ))) {
-								MarketBridge;
-							} else {
-								StoneArch;
-							}
+		for (cell in patches) {
+			var pieces:Array<{shape:Array<Point>, kind:Int}> = [];
 
-							var width = switch (style) {
-								case WoodenTimber: Ward.MAIN_STREET * 0.85;
-								case MarketBridge: Ward.MAIN_STREET * 1.95;
-								case FortifiedBridge: Ward.MAIN_STREET + 0.7;
-								case StoneArch: Ward.MAIN_STREET + 0.5;
-							};
+			if (coastWC != null) {
+				var cut = coastWC.cut( cell.shape );
+				for (pc in cut)
+					pieces.push( {shape: pc.shape, kind: pc.pos || (cut.length > 1 && isSliver( pc.shape )) ? SEA : 0} );
+			} else
+				pieces.push( {shape: cell.shape, kind: 0} );
 
-							// Generate a slightly wavy/bowed bridge centerline path
-							var chord = pEnd.subtract( pStart );
-							var u = chord.clone();
-							if (u.length > 0.001) u.normalize( 1 ) else u = bDir.clone();
-							var nVec = new Point( -u.y, u.x );
-							var bowScale = style == MarketBridge ? 0.45 : 1.0;
-							var bowAmp = (Random.float() - 0.5) * Math.min( 2.0, span * 0.13 ) * bowScale;
-							var sAmp = (Random.float() - 0.5) * Math.min( 1.1, span * 0.08 ) * bowScale;
-
-							var nPts = 9;
-							var path:Array<Point> = [];
-							for (k in 0...nPts) {
-								var tk = k / (nPts - 1);
-								var basePt = GeomUtils.interpolate( pStart, pEnd, tk );
-								var lat = Math.sin( tk * Math.PI ) * bowAmp + Math.sin( tk * Math.PI * 2 ) * sAmp;
-								path.push( basePt.add( nVec.scale( lat ) ) );
-							}
-
-							bridges.push( {
-								start: pStart,
-								end: pEnd,
-								path: path,
-								startBankDir: startBank,
-								endBankDir: endBank,
-								width: width,
-								style: style
-							} );
-						}
+			if (line != null) {
+				var next:Array<{shape:Array<Point>, kind:Int}> = [];
+				for (pc in pieces) {
+					if (pc.kind == SEA) {
+						// The sea is not cut, but its edges take the bank points so they match the land's
+						next.push( {shape: rightWC.insertOnly( leftWC.insertOnly( pc.shape ) ), kind: SEA} );
+						continue;
 					}
+					var left = leftWC.cut( pc.shape );
+					for (l in left) {
+						if (!l.pos && !(left.length > 1 && isSliver( l.shape ))) {
+							next.push( {shape: rightWC.insertOnly( l.shape ), kind: 0} );
+							continue;
+						}
+						var right = rightWC.cut( l.shape );
+						for (r in right)
+							next.push( {shape: r.shape, kind: r.pos || (right.length > 1 && isSliver( r.shape )) ? RIVER : 0} );
+					}
+				}
+				pieces = next;
+			}
+
+			var rank = rankOf.exists( cell ) ? rankOf.get( cell ) : -1;
+
+			if (pieces.length == 1 && pieces[0].kind == 0) {
+				// Untouched by water (perhaps with bank points added to its edges)
+				var shape:Array<Point> = cell.shape;
+				if (pieces[0].shape != shape) cell.shape = new Polygon( pieces[0].shape );
+				newPatches.push( cell );
+				if (rank >= 0) {
+					newInner.push( cell );
+					cellRank.set( cell, rank );
+				}
+				continue;
+			}
+
+			if (cell == plaza || cell == patches[0])
+				throw new Error( "Water through the centre!" );
+			var cityCell = cell.withinCity && cell != citadel;
+			if (cell == citadel) citadelCut = true;
+
+			for (pc in pieces) {
+				var p = new Patch( pc.shape );
+				switch (pc.kind) {
+					case SEA:
+						p.withinWater = true;
+						waterbody.push( p );
+					case RIVER:
+						p.withinWater = true;
+						p.withinCity = cityCell;
+						p.withinWalls = cityCell && cell.withinWalls;
+						riverbed.push( p );
+						if (rank >= 0) {
+							innerWater.push( p );
+							cellRank.set( p, rank );
+						}
+					default:
+						p.withinCity = cityCell;
+						p.withinWalls = cityCell && cell.withinWalls;
+						if (rank >= 0) {
+							newInner.push( p );
+							cellRank.set( p, rank );
+						}
+				}
+				newPatches.push( p );
+			}
+		}
+
+		patches = newPatches;
+		inner = newInner;
+		if (inner.length == 0)
+			throw new Error( "No land for the town!" );
+
+		if (citadelCut) {
+			// The castle needs a whole cell beside the town
+			citadel = null;
+			var reach = 0.0;
+			var area = 0.0;
+			for (p in inner) {
+				for (v in p.shape) reach = Math.max( reach, Point.distance( v, center ) );
+				area = Math.max( area, Math.abs( p.shape.square ) );
+			}
+			for (p in patches)
+				if (!p.withinWater && !p.withinCity && !cellRank.exists( p ) && p.shape.compactness >= 0.75 &&
+					Math.abs( p.shape.square ) <= area * 1.5 && Point.distance( p.shape.centroid, center ) < reach * 1.3 &&
+					getNeighbours( p ).some( function( n:Patch ) return cellRank.exists( n ) && !n.withinWater )) {
+					citadel = p;
+					citadel.withinCity = true;
+					break;
+				}
+		}
+
+		waterVerts = new Map();
+		seaEdges = new Map();
+		riverEdges = new Map();
+		function addEdge( m:Map<Point, Array<Point>>, a:Point, b:Point ) {
+			if (!m.exists( a )) m.set( a, [] );
+			m.get( a ).push( b );
+			if (!m.exists( b )) m.set( b, [] );
+			m.get( b ).push( a );
+		}
+		for (w in waterbody) w.shape.forEdge( function( a, b ) { waterVerts.set( a, true ); addEdge( seaEdges, a, b ); } );
+		for (w in riverbed) w.shape.forEdge( function( a, b ) { waterVerts.set( a, true ); addEdge( riverEdges, a, b ); } );
+
+		if (line != null) {
+			river = line.pts;
+			// Ends a little way out to sea
+			if (coastCut != null) {
+				var end = river.length;
+				for (i in 0...river.length)
+					if (coastCut.f( river[i] ) > riverWidth * 2) {
+						end = i + 1;
+						break;
+					}
+				river = river.slice( 0, end );
+			}
+
+			// Where a river piece's outline goes from one bank to the other (along a cell edge,
+			// perhaps through a cell corner standing in the water), a street can cross on a bridge
+			var seen = new Map<Point, Array<Point>>();
+			function bankOf( v:Point ):Int
+				return leftWC.onCurve.exists( v ) ? -1 : (rightWC.onCurve.exists( v ) ? 1 : 0);
+			for (w in riverbed) {
+				var sh = w.shape;
+				var len = sh.length;
+				for (i in 0...len) {
+					var a = sh[i];
+					var sa = bankOf( a );
+					if (sa == 0) continue;
+					// Next bank point along the outline, past any points out in the water
+					var j = 1;
+					while (j < len && bankOf( sh[(i + j) % len] ) == 0) j++;
+					if (j >= len) continue;
+					var b = sh[(i + j) % len];
+					if (bankOf( b ) != -sa) continue;
+					if (seen.exists( b ) && seen.get( b ).indexOf( a ) != -1) continue;
+					if (!seen.exists( a )) seen.set( a, [] );
+					seen.get( a ).push( b );
+					bridgeLinks.push( [a, b] );
 				}
 			}
 		}
 	}
 
-	private function findBankPoint( origin:Point, stepDir:Point, targetDist:Float, fallbackDist:Float ):Point {
-		var step = 0.35;
-		var maxDist = Math.max( fallbackDist * 1.4, riverWidth * 2.2 );
-		var d = step;
-		while (d <= maxDist) {
-			var p = origin.add( stepDir.scale( d ) );
-			if (distToRiver( p ) >= targetDist)
-				return p;
-			d += step;
+	// Where a point being smoothed may go: back where it was if the move would put it in the water
+	// (or within a step of the shore), so smoothing walls and streets never drags land into the sea
+	public function dryMove( from:Point, to:Point ):Point {
+		if (coastCut != null && coastCut.f( to ) > -1.0) return from;
+		if (riverLine != null && Math.abs( riverLine.locate( to ).s ) < riverWidth / 2 + 1.0) return from;
+		return to;
+	}
+
+	// Whether the straight line a-b runs inside the polygon and clear of the water
+	public function chordInside( poly:Polygon, a:Point, b:Point ):Bool {
+		for (k in 1...10) {
+			var p = GeomUtils.interpolate( a, b, k / 10 );
+			if (!pointInPolygon( p, poly ) || dryMove( null, p ) == null) return false;
 		}
-		return origin.add( stepDir.scale( fallbackDist ) );
+		return true;
+	}
+
+	public inline function isSeaEdge( a:Point, b:Point ):Bool
+		return seaEdges != null && seaEdges.exists( a ) && seaEdges.get( a ).indexOf( b ) != -1;
+
+	public inline function isRiverEdge( a:Point, b:Point ):Bool
+		return riverEdges != null && riverEdges.exists( a ) && riverEdges.get( a ).indexOf( b ) != -1;
+
+	public inline function isWaterEdge( a:Point, b:Point ):Bool
+		return isSeaEdge( a, b ) || isRiverEdge( a, b );
+
+	// The shore: edges between the sea and the land, joined into lines
+	private function findCoastline():Void {
+		coastline = [];
+		var landDir = new Map<Point, Array<Point>>();
+		for (p in patches) if (!p.withinWater)
+			p.shape.forEdge( function( a, b ) {
+				if (!landDir.exists( a )) landDir.set( a, [] );
+				landDir.get( a ).push( b );
+			} );
+
+		var segs:Array<Array<Point>> = [];
+		var next = new Map<Point, Point>();
+		var prev = new Map<Point, Point>();
+		for (w in waterbody)
+			w.shape.forEdge( function( a, b ) {
+				if (landDir.exists( b ) && landDir.get( b ).indexOf( a ) != -1) {
+					segs.push( [a, b] );
+					next.set( a, b );
+					prev.set( b, a );
+				}
+			} );
+
+		var used = new Map<Point, Bool>();
+		for (seg in segs) {
+			if (used.exists( seg[0] )) continue;
+			var start = seg[0];
+			var guard = 0;
+			while (prev.exists( start ) && prev.get( start ) != seg[0] && guard++ < segs.length)
+				start = prev.get( start );
+			var l = [start];
+			var cur = start;
+			while (next.exists( cur ) && !used.exists( cur )) {
+				used.set( cur, true );
+				cur = next.get( cur );
+				l.push( cur );
+			}
+			if (l.length >= 2) coastline.push( l );
+		}
+	}
+
+	// Wall stretches that cross the river: runs of wall with river water on both sides, bank to bank
+	private function findWaterGates():Void {
+		waterGates = [];
+		var landEdges = new Map<Point, Array<Point>>();
+		for (p in patches) if (!p.withinWater)
+			p.shape.forEdge( function( a, b ) {
+				if (!landEdges.exists( a )) landEdges.set( a, [] );
+				landEdges.get( a ).push( b );
+				if (!landEdges.exists( b )) landEdges.set( b, [] );
+				landEdges.get( b ).push( a );
+			} );
+		function crossesWater( a:Point, b:Point ):Bool
+			return isRiverEdge( a, b ) && !(landEdges.exists( a ) && landEdges.get( a ).indexOf( b ) != -1);
+
+		var walls = [wall, innerWall, citadel != null ? cast( citadel.ward, Castle ).wall : null];
+		for (w in walls) if (w != null) {
+			var len = w.shape.length;
+			// Start from an edge on land so no run is split across the start of the loop
+			var start = -1;
+			for (i in 0...len)
+				if (!crossesWater( w.shape[i], w.shape[(i + 1) % len] )) {
+					start = i;
+					break;
+				}
+			if (start == -1) continue;
+			var k = 1;
+			while (k <= len) {
+				var i = (start + k) % len;
+				if (!crossesWater( w.shape[i], w.shape[(i + 1) % len] )) {
+					k++;
+					continue;
+				}
+				var first = i;
+				var standing = true;
+				var n = 0;
+				while (n < len && crossesWater( w.shape[(first + n) % len], w.shape[(first + n + 1) % len] )) {
+					standing = standing && w.segments[(first + n) % len];
+					n++;
+				}
+				waterGates.push( {wall: w, a: w.shape[first], b: w.shape[(first + n) % len], standing: standing} );
+				k += n;
+			}
+		}
+	}
+
+	public function isWaterPoint( pt:Point ):Bool {
+		for (w in waterbody) if (pointInPolygon( pt, w.shape )) return true;
+		for (w in riverbed) if (pointInPolygon( pt, w.shape )) return true;
+		return false;
+	}
+
+	// Boats moored at piers, off the shore and along the river
+	private function findMooredShips():Array<{p:Point, ang:Float}> {
+		var spots:Array<{p:Point, ang:Float}> = [];
+
+		for (patch in patches)
+			if (patch.ward != null && Std.isOfType( patch.ward, HarborWard )) {
+				var hw:HarborWard = cast patch.ward;
+				if (hw.piers != null)
+					for (pier in hw.piers) {
+						var c = pier.centroid;
+						var ang = Ward.longestEdgeAngle( pier );
+						var cand = c.add( new Point( Math.cos( ang + Math.PI * 0.5 ) * 1.4, Math.sin( ang + Math.PI * 0.5 ) * 1.4 ) );
+						if (isWaterPoint( cand ))
+							spots.push( {p: cand, ang: ang} );
+						else if (isWaterPoint( c ))
+							spots.push( {p: c, ang: ang} );
+					}
+			}
+
+		for (wp in waterbody) {
+			var c = wp.shape.centroid;
+			if (Point.distance( c, center ) < cityRadius * 1.45 && Math.abs( wp.shape.square ) > 45.0) {
+				var h = Math.sin( c.x * 0.91 + c.y * 0.47 );
+				if (h > 0.15 && isWaterPoint( c ))
+					spots.push( {p: c, ang: h * Math.PI} );
+			}
+		}
+
+		if (river.length >= 3)
+			for (i in 1...(river.length - 1)) {
+				if (i % 2 != 0) continue;
+				var rp = river[i];
+				if (Point.distance( rp, center ) > cityRadius * 1.6) continue;
+				var clearBridge = true;
+				for (br in bridges)
+					if (Point.distance( rp, br.start ) < 4.5 || Point.distance( rp, br.end ) < 4.5) {
+						clearBridge = false;
+						break;
+					}
+				if (clearBridge && isWaterPoint( rp )) {
+					var dir = river[i + 1].subtract( river[i - 1] );
+					spots.push( {p: rp, ang: Math.atan2( dir.y, dir.x )} );
+				}
+			}
+
+		return spots.slice( 0, Std.int( Math.min( 18, spots.length ) ) );
 	}
 
 	private function nearestRiverDir( p:Point ):Point {
@@ -940,47 +1307,13 @@ class Model {
 		return inside;
 	}
 
-	private function polyClearsRiver( poly:Polygon, minClearance:Float ):Bool {
-		if (distToRiver( poly.center ) <= minClearance)
-			return false;
-		var n = poly.length;
-		for (i in 0...n) {
-			var a = poly[i];
-			var b = poly[(i + 1) % n];
-			if (distToRiver( a ) <= minClearance * 0.85)
-				return false;
-			// Sample edge midpoint and quarter-points so long buildings cannot bridge across the river
-			if (distToRiver( new Point( (a.x + b.x) * 0.5, (a.y + b.y) * 0.5 ) ) <= minClearance * 0.85)
-				return false;
-		}
-		return true;
-	}
-
 	private function buildGeometry() {
-		var minClearance = riverWidth * 0.55 + 0.8;
-		for (patch in patches) {
+		// Blocks already stop at the shore and river banks, so nothing needs clearing away afterwards
+		for (patch in patches)
 			if (patch.ward != null) {
 				patch.ward.createGeometry();
-				if (river != null && river.length >= 2) {
-					if (patch.ward.geometry != null) {
-						patch.ward.geometry = patch.ward.geometry.filter( function( poly:Polygon )
-							return polyClearsRiver( poly, minClearance )
-						);
-					}
-					if (patch.ward.buildings != null) {
-						patch.ward.buildings = patch.ward.buildings.filter( function( b:Building )
-							return polyClearsRiver( b.shape, minClearance )
-						);
-					}
-					if (patch.ward.heroStructures != null) {
-						patch.ward.heroStructures = patch.ward.heroStructures.filter( function( h:HeroStructure )
-							return polyClearsRiver( h.bounds, minClearance )
-						);
-					}
-				}
 				patch.ward.yardDetail = YardDetail.generate( this, patch.ward );
 			}
-		}
 	}
 
 	private function generateNames():Void {

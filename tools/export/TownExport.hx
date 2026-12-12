@@ -1,4 +1,4 @@
-import openfl.geom.Point;
+﻿import openfl.geom.Point;
 
 import com.watabou.geom.Polygon;
 import com.watabou.geom.Segment;
@@ -119,6 +119,16 @@ class TownExport {
 		return num( job, key, 0 ) != 0;
 	}
 
+	// Compass bearing in degrees (0 north, 90 east) to an angle in model coordinates (x east, y down)
+	static function bearing( job:Dynamic, key:String ):Null<Float> {
+		var v:Dynamic = Reflect.field( job, key );
+		if (v == null) return null;
+		var b = Std.parseFloat( Std.string( v ) );
+		if (Math.isNaN( b )) return null;
+		var r = b * Math.PI / 180;
+		return Math.atan2( -Math.cos( r ), Math.sin( r ) );
+	}
+
 	static function wardType( w:Ward ):String return Type.getClassName( Type.getClass( w ) ).split( "." ).pop();
 
 	public static function exportTown( job:Dynamic ):String {
@@ -129,7 +139,8 @@ class TownExport {
 
 		var model = new Model( size, seed,
 			flag( job, "citadel" ), flag( job, "plaza" ), flag( job, "walls" ),
-			flag( job, "coast" ), flag( job, "river" ), flag( job, "inner_wall" ) );
+			flag( job, "coast" ), flag( job, "river" ), flag( job, "inner_wall" ),
+			bearing( job, "coast_dir" ), bearing( job, "river_dir" ) );
 
 		var feats:Array<Dynamic> = [];
 
@@ -422,15 +433,16 @@ class TownExport {
 		if (model.name != null)
 			labels.push( {type: "Point", coordinates: xy( model.center ), text: model.name, kind: "city"} );
 
-		// ---------- what the map draws on top of the model ----------
-		var coast:Array<Dynamic> = [];
-		if (model.waterbody != null && model.waterbody.length > 0)
-			for (l in CityMap.computeCoastPolylines( model ).lines) if (l.length >= 2) coast.push( line( l, 0 ) );
-		var ships = [for (s in CityMap.computeMooredShips( model )) {type: "Point", coordinates: xy( s.p ), angle: -s.ang}];
+		// ---------- shore, river gates, boats ----------
+		var coast:Array<Dynamic> = [for (l in model.coastline) if (l.length >= 2) line( l, 0 )];
+		var ships = [for (s in model.ships) {type: "Point", coordinates: xy( s.p ), angle: -s.ang}];
 		var waterGates:Array<Dynamic> = [];
-		for (w in [model.wall, model.innerWall]) if (w != null)
-			for (wg in CityMap.computeWaterGates( w, model ))
-				waterGates.push( {type: "MultiPoint", coordinates: [xy( wg.t1 ), xy( wg.t2 )], center: xy( wg.hit )} );
+		for (wg in model.waterGates) {
+			var g:Dynamic = {type: "LineString", coordinates: [xy( wg.a ), xy( wg.b )], standing: wg.standing};
+			g.wall = wg.wall == model.wall ? "outer" : (wg.wall == model.innerWall ? "inner" : "castle");
+			waterGates.push( g );
+		}
+		var riverbed:Array<Polygon> = [for (p in model.riverbed) p.shape];
 
 		// ---------- Watabou-compatible collections ----------
 		feats.push( {type: "MultiPolygon", id: "buildings", coordinates: buildings} );
@@ -443,6 +455,7 @@ class TownExport {
 		var water:Array<Polygon> = [];
 		if (model.waterbody != null) for (p in model.waterbody) water.push( p.shape );
 		if (water.length > 0) feats.push( multiPolyFeature( "water", water ) );
+		if (riverbed.length > 0) feats.push( multiPolyFeature( "riverbed", riverbed ) );
 
 		// ---------- full data ----------
 		feats.push( collection( "houses", houses ) );

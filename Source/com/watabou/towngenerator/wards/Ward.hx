@@ -20,6 +20,7 @@ class Ward {
 	public static inline var MAIN_STREET	= 2.0;
 	public static inline var REGULAR_STREET	= 1.0;
 	public static inline var ALLEY			= 0.6;
+	public static inline var QUAY			= 1.0;
 
 	public var model : Model;
 	public var patch : Patch;
@@ -99,6 +100,9 @@ class Ward {
 				(model.innerWall != null && model.innerWall.bordersBy( patch, v0, v1 )))
 				// Not too close to the wall
 				insetDist.push( MAIN_STREET/2 );
+			else if (model.isWaterEdge( v0, v1 ))
+				// A quay along the shore or river bank
+				insetDist.push( QUAY );
 			else {
 				var onStreet = innerPatch && (model.plaza != null && model.plaza.shape.findEdge( v1, v0 ) != -1);
 				if (!onStreet)
