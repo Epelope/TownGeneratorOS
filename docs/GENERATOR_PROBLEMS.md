@@ -19,14 +19,14 @@ space between buildings for players to move through. It is listed here only so i
 The generator lays something out without knowing about the river, walls, towers or its neighbours, and
 then deletes whatever conflicts. Checks like `polysOverlap`, `polyClearsRiver`, `polyClearsTowers` and
 `rectFitsPoly` are called in 16 files, and `Model.buildGeometry` filtered every district's buildings and
-landmarks against the river once they were built (gone on branch `water`, where blocks already stop at
+landmarks against the river once they were built (gone now: blocks already stop at
 the bank; the per-district checks remain). A deleted piece leaves an unplanned bare patch, and nothing fills it.
 The river's no-build zone alone takes 3–7% of housing blocks in river towns.
 
 The layout should be shaped by these constraints from the start (a block that ends at the river bank,
 a lot that stops at the wall walk), not cleaned up after.
 
-## 2. Water is added on top of a finished town (fixed on branch `water`)
+## 2. Water is added on top of a finished town (fixed in v1)
 
 The 2017 generator had no water, and the fork first added it after the fact: whole Voronoi cells past
 a random line became sea with no real shoreline, and the river was a curve drawn after the walls and
@@ -53,7 +53,7 @@ differently), and a town is retried more often (109 retries over 120 towns, agai
 ## 3. The drawing code holds parts of the town the model doesn't
 
 `CityMap` (drawing) computes things the model never stores: where labels go (the coastline, moored
-ships and river gates have moved into the model on branch `water`). It also decides what each district's shape list means (keep
+ships and river gates have since moved into the model). It also decides what each district's shape list means (keep
 and turrets, church, stalls, headstones, park trees) by district type. Until today the model didn't even
 record which shape each building got. Anything other than the web page (the export, a game engine) has
 to copy drawing code to get the same town.
@@ -95,7 +95,7 @@ A seed is only reproducible within one exact build.
 |---|---|
 | Unplanned bare patches near the river and towers | 1 |
 | Field grids in isolated patches | 5 |
-| Sea drawn as separate cells | 2, 3 (fixed on branch `water`) |
+| Sea drawn as separate cells | 2, 3 (fixed in v1) |
 | Plaza and churches in villages | 4 |
-| River ignores streets and walls | 1, 2 (fixed on branch `water`) |
+| River ignores streets and walls | 1, 2 (fixed in v1) |
 | Export missing what the app shows | 3 |
