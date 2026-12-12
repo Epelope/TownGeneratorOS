@@ -440,6 +440,9 @@ class Ward {
 	// Whether a footprint keeps off every standing wall and tower as they are drawn
 	public static function clearsFortifications( model:Model, poly:Polygon ):Bool {
 		if (model == null || poly == null || poly.length < 3) return true;
+		// the lighthouse and its keeper's cottage
+		for (lg in model.lighthouseGround())
+			if (polysOverlap( poly, lg, 0.4 )) return false;
 		for (w in TownAudit.allWalls( model )) {
 			var len = w.wall.shape.length;
 			for (i in 0...len) if (w.wall.segments[i])

@@ -569,7 +569,8 @@ class TownExport {
 
 		// ---------- shore, river gates, boats ----------
 		var coast:Array<Dynamic> = [for (l in model.coastline) if (l.length >= 2) line( l, 0 )];
-		var ships = [for (s in model.ships) {type: "Point", coordinates: xy( s.p ), angle: -s.ang}];
+		var ships = [for (s in model.ships) {type: "Point", coordinates: xy( s.p ), angle: -s.ang,
+			kind: s.kind, length: r3( s.len * S ), width: r3( s.wid * S ), sailing: s.sailing}];
 		var waterGates:Array<Dynamic> = [];
 		for (wg in model.waterGates) {
 			var g:Dynamic = {type: "LineString", coordinates: [xy( wg.a ), xy( wg.b )], standing: wg.standing, towers: [wg.towerA, wg.towerB]};

@@ -203,7 +203,7 @@ class TownAudit {
 		}
 		for (i in 0...model.ships.length)
 			for (j in i + 1...model.ships.length)
-				if (Point.distance( model.ships[i].p, model.ships[j].p ) < Model.SHIP_GAP * 0.9)
+				if (Model.shipsClash( model.ships[i], model.ships[j] ))
 					add( "ships_overlap", model.ships[i].p, "boats on top of each other" );
 		for (sh in model.ships)
 			for (br in model.bridges) {
@@ -288,6 +288,20 @@ class TownAudit {
 			for (patch in model.patches) if (!grown && patch.ward != null && patch.ward.yardDetail != null)
 				for (d in patch.ward.yardDetail.dots) if (Point.distance( d.p, lh ) < d.r + 3.0) { grown = true; break; }
 			if (grown) add( "lighthouse_overgrown", lh, "trees or yard clutter over the lighthouse" );
+			// its ground is clear of houses, fields, streets and bridges, and the cottage is on land
+			var ground = model.lighthouseGround();
+			var clash = false;
+			for (patch in model.patches) if (!clash && patch.ward != null) {
+				var w = patch.ward;
+				var polys:Array<Polygon> = [];
+				if (w.buildings != null) for (bd in w.buildings) polys.push( bd.shape );
+				if (w.heroStructures != null) for (hs in w.heroStructures) polys.push( hs.bounds );
+				if (Std.isOfType( w, Farm )) { var fm:Farm = cast w; if (fm.fields != null) for (fd in fm.fields) polys.push( fd.shape ); }
+				for (q in polys) for (g in ground) if (Ward.polysOverlap( q, g, 0.2 )) { clash = true; break; }
+			}
+			if (clash) add( "lighthouse_blocked", lh, "lighthouse or its cottage on a house or field" );
+			for (g in ground) if (!Ward.clearsWays( model, g, -0.5 )) { add( "lighthouse_blocked", lh, "lighthouse on a street or bridge" ); break; }
+			if (inWater( model, ground[1].centroid, 0.3 )) add( "lighthouse_blocked", lh, "keeper's cottage in the water" );
 			for (patch in model.patches) if (patch.ward != null && patch.ward.buildings != null)
 				for (bd in patch.ward.buildings) if (polyPointDist( bd.shape, lh ) < 1.0) { add( "lighthouse_blocked", lh, "lighthouse on a house" ); break; }
 		}
@@ -326,8 +340,20 @@ class TownAudit {
 		}
 		if (model.lighthouse != null && model.distToSea( model.lighthouse ) > 3)
 			add( "lighthouse_inland", model.lighthouse, "lighthouse away from the sea" );
-		for (s in model.ships)
-			if (!model.isWaterPoint( s.p )) add( "ship_on_land", s.p, "ship on land" );
+		for (s in model.ships) {
+			var u = new Point( Math.cos( s.ang ), Math.sin( s.ang ) );
+			var dry = false;
+			for (q in [s.p, s.p.add( u.scale( s.len / 2 ) ), s.p.subtract( u.scale( s.len / 2 ) )])
+				if (!inWater( model, q, -0.3 )) dry = true;
+			if (dry) add( "ship_on_land", s.p, '${s.kind} aground on land' );
+		}
+		// boats keep their distance along the river: no file of boats nose to tail
+		for (i in 0...model.ships.length) {
+			var near = 0;
+			for (j in 0...model.ships.length)
+				if (i != j && Point.distance( model.ships[i].p, model.ships[j].p ) < 5.0) near++;
+			if (near >= 2) { add( "ships_crowded", model.ships[i].p, "boats crowded together" ); break; }
+		}
 
 		// ---------- names against the geometry ----------
 		var townCtx = model.townPlace();

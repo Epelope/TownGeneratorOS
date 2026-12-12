@@ -36,6 +36,18 @@ typedef Bridge = {
 	var style			: BridgeStyle;
 }
 
+// A boat on the water: where it lies, which way its bow points, what kind it is (rowboat,
+// fishing, barge or cog), its size, whether it is under sail, and a number for its paint
+typedef Ship = {
+	var p		: Point;
+	var ang		: Float;
+	var kind	: String;
+	var len		: Float;
+	var wid		: Float;
+	var sailing	: Bool;
+	var look	: Int;
+}
+
 class Model {
 
 	public static var instance	: Model;
@@ -129,7 +141,7 @@ class Model {
 	// Wall stretches that cross the river
 	// towerA/towerB: whether a bank tower stands at that end (one tower per bank where walls meet)
 	public var waterGates	: Array<{wall:CurtainWall, a:Point, b:Point, standing:Bool, towerA:Bool, towerB:Bool}>;
-	public var ships		: Array<{p:Point, ang:Float}>;
+	public var ships		: Array<Ship>;
 
 	private var coastCut	: WaterCutter;
 	private var riverLine	: CurveLine;
@@ -1542,56 +1554,108 @@ class Model {
 		return false;
 	}
 
-	// Boats moored at piers, off the shore and along the river
-	private function findMooredShips():Array<{p:Point, ang:Float}> {
-		var spots:Array<{p:Point, ang:Float}> = [];
+	// Boats moored at piers, out at sea and along the river. Each kind has its place: cogs and
+	// fishing boats at the quays and at sea, barges, rowboats and fishing boats on the river, tied up
+	// along a bank at uneven intervals with now and then one out in the stream. No boat lies on
+	// land, under a bridge or on another boat.
+	private function findMooredShips():Array<Ship> {
+		var ships:Array<Ship> = [];
+		function make( kind:String, sailing:Bool ):Ship {
+			var len = switch (kind) {
+				case "cog": 3.6 + Random.float() * 0.8;
+				case "barge": 3.0 + Random.float() * 0.8;
+				case "fishing": 2.1 + Random.float() * 0.5;
+				default: 1.5 + Random.float() * 0.4;
+			}
+			var wid = len * (switch (kind) { case "cog": 0.4; case "barge": 0.36; case "fishing": 0.4; default: 0.4; });
+			return {p: null, ang: 0, kind: kind, len: len, wid: wid, sailing: sailing, look: Random.int( 0, 1000 )};
+		}
+		// the whole hull afloat, off the bridges, and clear of the other boats
+		function fits( sh:Ship, margin:Float ):Bool {
+			var u = new Point( Math.cos( sh.ang ), Math.sin( sh.ang ) );
+			var nn = new Point( -u.y, u.x );
+			for (q in [sh.p, sh.p.add( u.scale( sh.len / 2 ) ), sh.p.subtract( u.scale( sh.len / 2 ) ),
+				sh.p.add( nn.scale( sh.wid / 2 ) ), sh.p.subtract( nn.scale( sh.wid / 2 ) )])
+				if (!TownAudit.inWater( this, q, margin )) return false;
+			if (!clearOfBridges( sh.p, sh.len / 2 + 0.8 )) return false;
+			for (o in ships) if (shipsClash( o, sh, 0.6 )) return false;
+			// and no huddles: at most one other boat close by
+			if (ships.filter( function( o ) return Point.distance( o.p, sh.p ) < 5.0 ).length >= 1 &&
+				Lambda.exists( ships, function( o ) return Point.distance( o.p, sh.p ) < 5.0 &&
+					ships.filter( function( o2 ) return o2 != o && Point.distance( o2.p, o.p ) < 5.0 ).length >= 1 )) return false;
+			if (ships.filter( function( o ) return Point.distance( o.p, sh.p ) < 5.0 ).length >= 2) return false;
+			return true;
+		}
 
+		// at the piers: alongside, bow to sea
 		for (patch in patches)
 			if (patch.ward != null && Std.isOfType( patch.ward, HarborWard )) {
 				var hw:HarborWard = cast patch.ward;
 				if (hw.piers != null)
 					for (pier in hw.piers) {
+						if (Random.bool( 0.25 )) continue;
+						var sh = make( Random.bool( 0.35 ) ? "cog" : (Random.bool( 0.6 ) ? "fishing" : "rowboat"), false );
 						var c = pier.centroid;
 						var ang = Ward.longestEdgeAngle( pier );
-						var cand = c.add( new Point( Math.cos( ang + Math.PI * 0.5 ) * 1.4, Math.sin( ang + Math.PI * 0.5 ) * 1.4 ) );
-						if (isWaterPoint( cand ))
-							spots.push( {p: cand, ang: ang} );
-						else if (isWaterPoint( c ))
-							spots.push( {p: c, ang: ang} );
+						var side = Random.bool() ? 1 : -1;
+						var off = sh.wid / 2 + 0.75;
+						sh.p = c.add( new Point( Math.cos( ang + Math.PI * 0.5 ) * off * side, Math.sin( ang + Math.PI * 0.5 ) * off * side ) );
+						sh.ang = ang + (Random.bool() ? 0 : Math.PI);
+						if (fits( sh, -0.2 )) ships.push( sh );
 					}
 			}
 
+		// out at sea: a few cogs under sail and fishing boats
 		for (wp in waterbody) {
 			var c = wp.shape.centroid;
-			if (Point.distance( c, center ) < cityRadius * 1.45 && Math.abs( wp.shape.square ) > 45.0) {
-				var h = Math.sin( c.x * 0.91 + c.y * 0.47 );
-				if (h > 0.15 && isWaterPoint( c ))
-					spots.push( {p: c, ang: h * Math.PI} );
+			if (Point.distance( c, center ) < cityRadius * 1.45 && Math.abs( wp.shape.square ) > 45.0 && Random.bool( 0.45 )) {
+				var sh = make( Random.bool( 0.45 ) ? "cog" : "fishing", true );
+				sh.p = c;
+				sh.ang = Random.float() * Math.PI * 2;
+				if (fits( sh, 0.5 )) ships.push( sh );
 			}
 		}
 
-		if (river.length >= 3)
-			for (i in 1...(river.length - 1)) {
-				if (i % 2 != 0) continue;
-				var rp = river[i];
-				if (Point.distance( rp, center ) > cityRadius * 1.6) continue;
-				if (clearOfBridges( rp, 2.5 ) && isWaterPoint( rp )) {
-					var dir = river[i + 1].subtract( river[i - 1] );
-					spots.push( {p: rp, ang: Math.atan2( dir.y, dir.x )} );
+		// along the river, near the town
+		if (river.length >= 3) {
+			var gap = 6.0 + Random.float() * 10.0;
+			var walked = 0.0;
+			for (i in 1...river.length) {
+				var a = river[i - 1], b = river[i];
+				var segLen = Point.distance( a, b );
+				walked += segLen;
+				if (walked < gap || segLen < 0.001) continue;
+				if (Point.distance( b, center ) > cityRadius * 1.5) continue;
+				walked = 0;
+				gap = 6.0 + Random.float() * 12.0;
+				if (Random.bool( 0.3 )) continue;
+				var r = Random.float();
+				var kind = r < 0.4 ? "rowboat" : (r < 0.7 ? "barge" : (r < 0.92 || riverWidth < 7 ? "fishing" : "cog"));
+				var sh = make( kind, false );
+				var u = b.subtract( a );
+				u.normalize( 1 );
+				var nn = new Point( -u.y, u.x );
+				var flow = Math.atan2( u.y, u.x );
+				if (Random.bool( 0.2 )) {
+					// out in the stream, going with or against it
+					sh.p = b.add( nn.scale( (Random.float() - 0.5) * riverWidth * 0.3 ) );
+					sh.ang = flow + (Random.bool() ? 0 : Math.PI) + (Random.float() - 0.5) * 0.2;
+				} else {
+					// tied up by a bank, sometimes a little askew
+					var side = Random.bool() ? 1 : -1;
+					sh.p = b.add( nn.scale( side * (riverWidth / 2 - sh.wid / 2 - 0.55) ) );
+					sh.ang = flow + (Random.bool() ? 0 : Math.PI) + (Random.float() - 0.5) * 0.35;
 				}
+				if (fits( sh, 0.15 )) ships.push( sh );
 			}
+		}
 
-		// no boat is moored under a bridge, wherever it ties up, nor on top of another boat
-		var kept:Array<{p:Point, ang:Float}> = [];
-		for (sp in spots)
-			if (clearOfBridges( sp.p, 1.5 ) && !Lambda.exists( kept, function( k ) return Point.distance( k.p, sp.p ) < SHIP_GAP ))
-				kept.push( sp );
-		spots = kept;
-		return spots.slice( 0, Std.int( Math.min( 18, spots.length ) ) );
+		return ships.slice( 0, Std.int( Math.min( 24, ships.length ) ) );
 	}
 
-	// Closest two moored boats may lie (a boat is drawn up to 2.1 long)
-	public static inline var SHIP_GAP = 3.0;
+	// Whether two boats lie on each other (each hull taken as a disc a little shorter than it is)
+	public static function shipsClash( a:Ship, b:Ship, pad:Float=0 ):Bool
+		return Point.distance( a.p, b.p ) < (a.len + b.len) * 0.5 * 0.85 + pad;
 
 	// Whether a point is clear of every bridge deck by pad
 	private function clearOfBridges( p:Point, pad:Float ):Bool {
@@ -1699,20 +1763,76 @@ class Model {
 		}
 	}
 
-	// 30% of coastal towns: a lighthouse on the most seaward point of the shore
+	// 30% of coastal towns: a lighthouse on the most seaward point of the shore that has room for
+	// it: out in the country, clear of streets, bridges, the river and the walls, with dry ground
+	// behind it for the keeper's cottage
 	private function placeLighthouse():Void {
 		lighthouse = null;
 		if (coastline == null || coastline.length == 0 || !Random.bool( 0.30 )) return;
 		var dir = new Point( Math.cos( coastAngle ), Math.sin( coastAngle ) );
+		var walls = TownAudit.allWalls( this );
+		function clearOf( q:Point, pad:Float ):Bool {
+			if (arteries != null)
+				for (art in arteries) for (k in 0...art.length - 1)
+					if (pointToSegmentDist( q, art[k], art[k + 1] ) < TownAudit.ROAD_HALF + pad) return false;
+			if (!clearOfBridges( q, pad )) return false;
+			if (riverLine != null && Math.abs( riverLine.locate( q ).s ) < riverWidth / 2 + pad) return false;
+			for (w in walls) {
+				var sh = w.wall.shape;
+				for (i in 0...sh.length)
+					if (pointToSegmentDist( q, sh[i], sh[(i + 1) % sh.length] ) < w.half + pad + 1.5) return false;
+			}
+			return true;
+		}
 		var best:Point = null;
+		var bestSea = 0.0;
 		var bestScore = -1e9;
 		for (l in coastline) for (p in l) {
 			var d = p.length;
 			if (d < 8 || (cityRadius > 0 && d > cityRadius * 1.6)) continue;
 			var score = p.x * dir.x + p.y * dir.y - d * 0.15;
-			if (score > bestScore) { bestScore = score; best = p; }
+			if (score <= bestScore) continue;
+			var sea = seawardAt( p );
+			var u = new Point( Math.cos( sea ), Math.sin( sea ) );
+			var home = p.subtract( u.scale( LIGHTHOUSE_HOME ) );
+			// the cottage stands on dry land, out in the country
+			if (coastCut.f( home ) > -1.5 || coastCut.f( p.subtract( u.scale( LIGHTHOUSE_HOME + 1.2 ) ) ) > -1.5) continue;
+			var at = patches.filter( function( q ) return q.shape.contains( home ) || pointInPolygon( home, q.shape ) );
+			if (at.length == 0 || at[0].withinCity || at[0].withinWater) continue;
+			if (!clearOf( p, 4.0 ) || !clearOf( home, 3.0 )) continue;
+			bestScore = score;
+			best = p;
+			bestSea = sea;
 		}
-		if (best != null) lighthouse = new Point( best.x, best.y );
+		if (best != null) {
+			lighthouse = new Point( best.x, best.y );
+			lighthouseSea = bestSea;
+		}
+	}
+
+	// How far inland of the light the keeper's cottage stands
+	public static inline var LIGHTHOUSE_HOME = 2.9;
+	// Which way the sea lies from the light (an angle), set with it
+	public var lighthouseSea : Float = 0;
+
+	// The way out to sea at a point on the shore: up the slope of the coast's distance field
+	private function seawardAt( p:Point ):Float {
+		var e = 1.0;
+		var gx = coastCut.f( new Point( p.x + e, p.y ) ) - coastCut.f( new Point( p.x - e, p.y ) );
+		var gy = coastCut.f( new Point( p.x, p.y + e ) ) - coastCut.f( new Point( p.x, p.y - e ) );
+		return gx * gx + gy * gy > 1e-9 ? Math.atan2( gy, gx ) : coastAngle;
+	}
+
+	// The ground the lighthouse takes: its tower and the keeper's cottage
+	public function lighthouseGround():Array<Polygon> {
+		if (lighthouse == null) return [];
+		var u = new Point( Math.cos( lighthouseSea ), Math.sin( lighthouseSea ) );
+		var tower = Polygon.regular( 8, 2.4 );
+		tower.offset( lighthouse );
+		var home = Polygon.rect( 2.9, 1.8 );
+		home.rotate( lighthouseSea + Math.PI / 2 );
+		home.offset( lighthouse.subtract( u.scale( LIGHTHOUSE_HOME ) ) );
+		return [tower, home];
 	}
 
 	private function generateNames():Void {

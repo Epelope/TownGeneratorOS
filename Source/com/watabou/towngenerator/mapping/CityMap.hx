@@ -711,52 +711,175 @@ class CityMap extends Sprite {
 	public static function isWaterPoint( pt:Point, model:Model ):Bool
 		return model != null && model.isWaterPoint( pt );
 
-	public static function computeMooredShips( model:Model ):Array<{p:Point, ang:Float}>
+	public static function computeMooredShips( model:Model ):Array<com.watabou.towngenerator.building.Model.Ship>
 		return model != null && model.ships != null ? model.ships : [];
+
+	// A hull outline from its kind's half-breadth along the length (t from -1 stern to 1 bow)
+	static function hullOutline( kind:String, len:Float, wid:Float, inset:Float=1.0 ):Array<Point> {
+		function half( t:Float ):Float {
+			var bow = Math.max( 0, t ), stern = Math.max( 0, -t );
+			return switch (kind) {
+				// lapstrake rowboat: pointed both ends, fullest just aft of middle
+				case "rowboat": Math.pow( Math.max( 0, 1 - Math.pow( Math.abs( t + 0.08 ), 2.0 ) ), 0.75 );
+				// fishing boat: fine bow, square transom
+				case "fishing": t >= 0 ? Math.pow( Math.max( 0, 1 - bow * bow ), 0.62 ) : 1 - 0.38 * Math.pow( stern, 2.4 );
+				// river barge: long and blunt
+				case "barge": Math.pow( Math.max( 0, 1 - Math.pow( Math.abs( t ), 5.0 ) ), 0.3 );
+				// cog: deep round belly, bluff bow, round stern
+				default: t >= 0 ? Math.pow( Math.max( 0, 1 - bow * bow ), 0.42 ) : Math.pow( Math.max( 0, 1 - Math.pow( stern, 2.6 ) ), 0.38 );
+			}
+		}
+		var pts:Array<Point> = [];
+		var n = 14;
+		for (i in 0...n + 1) {
+			var t = -1 + 2 * i / n;
+			pts.push( new Point( t * len / 2 * inset, half( t ) * wid / 2 * inset ) );
+		}
+		for (i in 0...n + 1) {
+			var t = 1 - 2 * i / n;
+			pts.push( new Point( t * len / 2 * inset, -half( t ) * wid / 2 * inset ) );
+		}
+		return pts;
+	}
 
 	private function drawMooredShips( g:Graphics, model:Model, hasSea:Bool, hasRiver:Bool ):Void {
 		var ships = computeMooredShips( model );
-		var hullWood = blendColor( palette.light, 0x826040, 0.65 );
-		for (si in 0...ships.length) {
-			var sp = ships[si];
-			var len = 1.4 + (si % 3) * 0.35;
-			var wid = 0.55 + (si % 2) * 0.18;
-			var u = new Point( Math.cos( sp.ang ), Math.sin( sp.ang ) );
-			var n = new Point( -u.y, u.x );
-			var p0 = sp.p.add( u.scale( len * 0.55 ) );
-			var p1 = sp.p.add( n.scale( wid * 0.5 ) );
-			var p2 = sp.p.subtract( u.scale( len * 0.45 ) ).add( n.scale( wid * 0.35 ) );
-			var p3 = sp.p.subtract( u.scale( len * 0.45 ) ).subtract( n.scale( wid * 0.35 ) );
-			var p4 = sp.p.subtract( n.scale( wid * 0.5 ) );
+		// a few paints of wood and tar, and sail cloths, chosen per boat
+		var woods = [0x8a6440, 0x6e4c30, 0x9c7a52, 0x4a3a2c, 0x7d6a55];
+		var trims = [0xa64635, 0x3f5f7a, 0xd8c79c, 0x5b6e3c, 0x2e2a26];
+		var cloths = [0xeee4c8, 0xe3d2a8, 0xd9b48a, 0xf2ece0];
+		for (sh in ships) {
+			var u = new Point( Math.cos( sh.ang ), Math.sin( sh.ang ) );
+			var nn = new Point( -u.y, u.x );
+			inline function at( x:Float, y:Float ):Point
+				return new Point( sh.p.x + u.x * x + nn.x * y, sh.p.y + u.y * x + nn.y * y );
+			inline function poly( pts:Array<Point>, ox:Float=0, oy:Float=0 ) {
+				for (i in 0...pts.length) {
+					var q = at( pts[i].x, pts[i].y );
+					if (i == 0) g.moveTo( q.x + ox, q.y + oy ) else g.lineTo( q.x + ox, q.y + oy );
+				}
+			}
+			var wood = woods[sh.look % woods.length];
+			var trim = trims[Std.int( sh.look / 5 ) % trims.length];
+			var cloth = cloths[Std.int( sh.look / 25 ) % cloths.length];
+			var L = sh.len, W = sh.wid;
+			var outer = hullOutline( sh.kind, L, W );
+			var deck = hullOutline( sh.kind, L, W, 0.8 );
 
-			// Shadow
+			// shadow on the water, then a pale wake line at the stern for boats under way
 			brush.noStroke( g );
-			brush.setFill( g, palette.dark, 0.20 );
-			g.moveTo( p0.x + 0.3, p0.y + 0.3 );
-			g.lineTo( p1.x + 0.3, p1.y + 0.3 );
-			g.lineTo( p2.x + 0.3, p2.y + 0.3 );
-			g.lineTo( p3.x + 0.3, p3.y + 0.3 );
-			g.lineTo( p4.x + 0.3, p4.y + 0.3 );
+			g.beginFill( 0x0a2030, 0.25 );
+			poly( outer, 0.35, 0.35 );
 			g.endFill();
+			if (sh.sailing) {
+				g.lineStyle( Brush.THIN_STROKE * 1.2, 0xffffff, 0.35 );
+				var w0 = at( -L * 0.5, 0 );
+				var w1 = at( -L * 1.3, W * 0.35 ), w2 = at( -L * 1.3, -W * 0.35 );
+				g.moveTo( w1.x, w1.y ); g.lineTo( w0.x, w0.y ); g.lineTo( w2.x, w2.y );
+				g.lineStyle();
+			}
 
-			// Hull
-			brush.setColor( g, hullWood, palette.dark, Brush.THIN_STROKE * 0.85 );
-			g.moveToPoint( p0 );
-			g.lineToPoint( p1 );
-			g.lineToPoint( p2 );
-			g.lineToPoint( p3 );
-			g.lineToPoint( p4 );
-			g.lineToPoint( p0 );
+			// hull with a painted sheer strake, and the deck or bilge inside it
+			g.lineStyle( Brush.THIN_STROKE * 0.9, palette.dark );
+			g.beginFill( trim );
+			poly( outer );
 			g.endFill();
+			g.lineStyle( Brush.THIN_STROKE * 0.5, palette.dark, 0.7 );
+			g.beginFill( wood );
+			poly( deck );
+			g.endFill();
+			// planking along the length
+			g.lineStyle( Brush.THIN_STROKE * 0.4, palette.dark, 0.35 );
+			for (k in [-0.18, 0.18]) {
+				var q0 = at( -L * 0.34, W * k ), q1 = at( L * 0.3, W * k );
+				g.moveTo( q0.x, q0.y ); g.lineTo( q1.x, q1.y );
+			}
+			g.lineStyle();
 
-			// Tiny mast & sail line
-			g.lineStyle( Brush.THIN_STROKE * 0.85, palette.paper, 0.9 );
-			g.moveToPoint( sp.p.subtract( n.scale( wid * 0.8 ) ) );
-			g.lineToPoint( sp.p.add( n.scale( wid * 0.8 ) ) );
-			brush.noStroke( g );
-			brush.setFill( g, palette.dark );
-			g.drawCircle( sp.p.x, sp.p.y, 0.16 );
-			g.endFill();
+			switch (sh.kind) {
+				case "rowboat":
+					// thwarts and a pair of oars shipped along the gunwales or out to the sides
+					g.lineStyle( Brush.THIN_STROKE * 0.8, blendColor( wood, 0xffffff, 0.35 ) );
+					for (x in [-0.2, 0.15]) {
+						var a0 = at( L * x, W * 0.36 ), a1 = at( L * x, -W * 0.36 );
+						g.moveTo( a0.x, a0.y ); g.lineTo( a1.x, a1.y );
+					}
+					g.lineStyle( Brush.THIN_STROKE * 0.7, 0x5a4632 );
+					var out = sh.look % 2 == 0;
+					for (sd in [-1, 1]) {
+						var o0 = at( -L * 0.02, sd * W * 0.45 );
+						var o1 = out ? at( -L * 0.3, sd * W * 1.35 ) : at( -L * 0.42, sd * W * 0.42 );
+						g.moveTo( o0.x, o0.y ); g.lineTo( o1.x, o1.y );
+					}
+					g.lineStyle();
+				case "fishing":
+					// a stepped mast with its furled sail, and the net heaped in the stern
+					g.lineStyle( Brush.THIN_STROKE * 1.4, cloth );
+					var s0 = at( L * 0.12, -W * 0.05 ), s1 = at( -L * 0.3, W * 0.05 );
+					g.moveTo( s0.x, s0.y ); g.lineTo( s1.x, s1.y );
+					g.lineStyle( Brush.THIN_STROKE * 0.5, palette.dark, 0.6 );
+					g.beginFill( 0x6d7a6a, 0.85 );
+					var nc = at( -L * 0.3, 0 );
+					g.drawCircle( nc.x, nc.y, W * 0.22 );
+					g.endFill();
+					g.lineStyle();
+					brush.setFill( g, palette.dark );
+					var mc = at( L * 0.12, 0 );
+					g.drawCircle( mc.x, mc.y, W * 0.09 );
+					g.endFill();
+				case "barge":
+					// cargo of crates and barrels, a tarpaulin, and the steering sweep
+					brush.setColor( g, blendColor( wood, 0xd8c79c, 0.45 ), palette.dark, Brush.THIN_STROKE * 0.5 );
+					var crates = 2 + sh.look % 2;
+					for (k in 0...crates) {
+						var cx = -L * 0.25 + k * L * 0.22;
+						var q = at( cx, 0 );
+						var bx = new com.watabou.geom.Polygon( [at( cx - L * 0.08, -W * 0.25 ), at( cx + L * 0.08, -W * 0.25 ), at( cx + L * 0.08, W * 0.25 ), at( cx - L * 0.08, W * 0.25 )] );
+						g.drawPolygon( bx );
+					}
+					g.endFill();
+					brush.setColor( g, 0x8a7a5c, palette.dark, Brush.THIN_STROKE * 0.5 );
+					var bq = at( L * 0.3, 0 );
+					g.drawCircle( bq.x, bq.y, W * 0.16 );
+					g.endFill();
+					g.lineStyle( Brush.THIN_STROKE * 0.9, 0x4a3a2c );
+					var r0 = at( -L * 0.46, 0 ), r1 = at( -L * 0.72, W * 0.12 );
+					g.moveTo( r0.x, r0.y ); g.lineTo( r1.x, r1.y );
+					g.lineStyle();
+				default:
+					// cog: raised castles fore and aft, a single mast with its square sail
+					brush.setColor( g, blendColor( wood, 0xffffff, 0.18 ), palette.dark, Brush.THIN_STROKE * 0.6 );
+					g.drawPolygon( new com.watabou.geom.Polygon( [at( -L * 0.44, -W * 0.3 ), at( -L * 0.24, -W * 0.36 ), at( -L * 0.24, W * 0.36 ), at( -L * 0.44, W * 0.3 )] ) );
+					g.drawPolygon( new com.watabou.geom.Polygon( [at( L * 0.3, -W * 0.22 ), at( L * 0.42, -W * 0.12 ), at( L * 0.42, W * 0.12 ), at( L * 0.3, W * 0.22 )] ) );
+					g.endFill();
+					if (sh.sailing) {
+						// the sail spread across the beam, bellied forward, with a stripe
+						var bel = L * 0.12;
+						g.lineStyle( Brush.THIN_STROKE * 0.7, palette.dark, 0.8 );
+						g.beginFill( cloth );
+						var p0 = at( L * 0.02, -W * 0.95 ), p1 = at( L * 0.02, W * 0.95 );
+						var pc = at( L * 0.02 + bel, 0 );
+						var pb = at( L * 0.02 - L * 0.06, 0 );
+						g.moveTo( p0.x, p0.y );
+						g.curveTo( pc.x, pc.y, p1.x, p1.y );
+						g.curveTo( pb.x, pb.y, p0.x, p0.y );
+						g.endFill();
+						g.lineStyle( Brush.THIN_STROKE * 0.9, trim, 0.9 );
+						var t0 = at( L * 0.06, -W * 0.7 ), t1 = at( L * 0.06, W * 0.7 ), tc = at( L * 0.1 + bel * 0.6, 0 );
+						g.moveTo( t0.x, t0.y ); g.curveTo( tc.x, tc.y, t1.x, t1.y );
+						g.lineStyle();
+					} else {
+						// sail furled on its yard
+						g.lineStyle( Brush.THIN_STROKE * 1.6, cloth );
+						var y0 = at( L * 0.02, -W * 0.7 ), y1 = at( L * 0.02, W * 0.7 );
+						g.moveTo( y0.x, y0.y ); g.lineTo( y1.x, y1.y );
+						g.lineStyle();
+					}
+					brush.setFill( g, palette.dark );
+					var mc = at( L * 0.02, 0 );
+					g.drawCircle( mc.x, mc.y, W * 0.08 );
+					g.endFill();
+			}
 		}
 	}
 
@@ -1803,14 +1926,14 @@ class CityMap extends Sprite {
 		// crenellated parapet round its flat roof, an iron fire basket burning in the middle,
 		// and the keeper's cottage tucked against it on the landward side
 		var m = Model.instance;
-		var sea = m != null ? m.coastAngle : 0.0;
+		var sea = m != null ? m.lighthouseSea : 0.0;
 		var u = new Point( Math.cos( sea ), Math.sin( sea ) );
 		var n = new Point( -u.y, u.x );
 
 		// rocks the tower stands on, spilling a little into the surf
-		brush.setColor( g, blendColor( palette.medium, 0x5c5750, 0.45 ), palette.dark, Brush.THIN_STROKE );
 		var rocks = [{d: 0.0, s: 0.0, r: 3.0}, {d: 2.2, s: -1.6, r: 1.1}, {d: 2.6, s: 1.2, r: 0.8}, {d: 1.2, s: 2.4, r: 0.7}];
 		for (rk in rocks) {
+			brush.setColor( g, blendColor( palette.medium, 0x5c5750, 0.45 ), palette.dark, Brush.THIN_STROKE );
 			var c = p.add( u.scale( rk.d ) ).add( n.scale( rk.s ) );
 			var k = 7;
 			for (i in 0...k + 1) {
@@ -1823,10 +1946,8 @@ class CityMap extends Sprite {
 		}
 
 		// keeper's cottage, on the landward side
-		var cot = Polygon.rect( 2.9, 1.8 );
-		cot.rotate( sea + Math.PI / 2 );
-		cot.offset( p.subtract( u.scale( 2.9 ) ) );
-		drawBuilding( g, [cot], palette.light, palette.dark, Brush.NORMAL_STROKE );
+		var ground = m != null ? m.lighthouseGround() : [];
+		if (ground.length > 1) drawBuilding( g, [ground[1]], palette.light, palette.dark, Brush.NORMAL_STROKE );
 
 		// the tower: an octagon of dressed stone with its shadow
 		inline function oct( c:Point, r:Float ) {

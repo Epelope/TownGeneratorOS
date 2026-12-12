@@ -87,7 +87,7 @@ class Farm extends Ward {
 			var cand = Polygon.rect( mainW, mainD );
 			cand.rotate( angle );
 			cand.offset( anchor );
-			if (Ward.rectFitsPoly( homePoly, cand ) && Ward.polyClearsRiver( model, cand ) && Ward.polyClearsTowers( model, cand )) {
+			if (Ward.rectFitsPoly( homePoly, cand ) && Ward.polyClearsRiver( model, cand ) && Ward.polyClearsTowers( model, cand ) && Ward.clearsFortifications( model, cand )) {
 				farmhouse = cand;
 				break;
 			}
@@ -114,7 +114,7 @@ class Farm extends Ward {
 				barn.rotate( angle + off.rot );
 				barn.offset( bPos );
 
-				if (Ward.rectFitsPoly( homePoly, barn ) && Ward.polyClearsRiver( model, barn ) && Ward.polyClearsTowers( model, barn )) {
+				if (Ward.rectFitsPoly( homePoly, barn ) && Ward.polyClearsRiver( model, barn ) && Ward.polyClearsTowers( model, barn ) && Ward.clearsFortifications( model, barn )) {
 					var overlaps = false;
 					for (other in geometry)
 						if (Ward.polysOverlap( barn, other, 0.25 )) { overlaps = true; break; }
@@ -134,6 +134,8 @@ class Farm extends Ward {
 			// Rounded, organic field outline (corners cut twice), as fields follow the lie of the land
 			var fp = roundCorners( roundCorners( parcels[pi] ) );
 			if (!Ward.polyClearsRiver( model, fp )) continue;
+			// no field is ploughed over the lighthouse ground
+			if (Lambda.exists( model.lighthouseGround(), function( lg ) return Ward.polysOverlap( fp, lg, 0.6 ) )) continue;
 			// A field stops at the roadside: pulled back from a road that cuts its corner, or left
 			// as rough grazing if the road runs through it
 			if (!Ward.clearsWays( model, fp, 0.3 )) {
