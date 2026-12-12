@@ -78,17 +78,16 @@ class CemeteryWard extends Ward {
 			var cx = edgeMid.x + nx * (h * 0.5 + 1.2);
 			var cy = edgeMid.y + ny * (h * 0.5 + 1.2);
 			candidate.offset( new Point( cx, cy ) );
-			if (rectFits( block, candidate )) {
+			if (Ward.rectFitsPoly( block, candidate ) && Ward.polyClearsRiver( model, candidate ) && Ward.polyClearsTowers( model, candidate )) {
 				enclosure = candidate;
 				break;
 			}
 		}
 
 		if (enclosure == null) {
-			enclosure = Polygon.rect( 4.5, 3.8 );
-			enclosure.rotate( angle );
-			enclosure.offset( blockCenter );
+			enclosure = Ward.fitRectInPoly( block, angle, 4.5, 3.8, 1.8, 1.4, null, model );
 		}
+		if (enclosure == null) return;
 
 		var plotCenter = enclosure.centroid;
 		var cosA = Math.cos( -angle );

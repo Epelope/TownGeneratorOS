@@ -6,6 +6,8 @@ import com.watabou.geom.Polygon;
 import com.watabou.utils.Random;
 
 import com.watabou.towngenerator.building.Building;
+import com.watabou.towngenerator.building.Model;
+import com.watabou.towngenerator.building.Patch;
 
 class Park extends Ward {
 
@@ -32,6 +34,8 @@ class Park extends Ward {
 			if (v.y > maxY) maxY = v.y;
 		}
 
+		var heroBounds = spawnHeroStructures( block, "Park", null, 2 );
+
 		var targetTrees = Std.int( Math.min( 36, Math.max( 6, area / 6.5 ) ) );
 		var attempts = 0;
 		while (geometry.length < targetTrees && attempts < targetTrees * 8) {
@@ -53,9 +57,34 @@ class Park extends Ward {
 					break;
 				}
 			}
+			if (fits) {
+				for (hb in heroBounds) {
+					if (Ward.polysOverlap( tree, hb, 0.3 )) {
+						fits = false;
+						break;
+					}
+				}
+			}
 			if (fits)
 				geometry.push( tree );
 		}
+	}
+
+	public static function rateLocation( model:Model, patch:Patch ):Float {
+		if (!patch.withinCity)
+			return Math.POSITIVE_INFINITY;
+
+		var score = 0.0;
+		for (n in model.getNeighbours( patch )) {
+			if (n.ward == null) continue;
+			if (Std.isOfType( n.ward, PatriciateWard ) || Std.isOfType( n.ward, Cathedral ) || Std.isOfType( n.ward, MonasteryWard ))
+				score -= 15.0;
+			else if (Std.isOfType( n.ward, TanneryWard ) || Std.isOfType( n.ward, Slum ) || Std.isOfType( n.ward, HarborWard ))
+				score += 20.0;
+		}
+		var area = Math.abs( patch.shape.square );
+		if (area < 60.0) score += 25.0;
+		return score + patch.shape.distance( model.center ) * 0.15;
 	}
 
 	override public inline function getLabel() return "Park";

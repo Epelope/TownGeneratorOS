@@ -24,19 +24,24 @@ class CommonWard extends Ward {
 		var effMinSq = if (patch.isCore) minSq * 0.65 else if (model.innerWall != null) minSq * 1.15 else minSq;
 		var effEmpty = patch.isCore ? emptyProb * 0.5 : emptyProb;
 		var effAlley = patch.isCore ? Ward.ALLEY * 0.65 : Ward.ALLEY;
-		geometry = Ward.createStreetBuildings( block, effMinSq, gridChaos, sizeChaos, effEmpty, effAlley );
+
+		var fullName = Type.getClassName( Type.getClass( this ) );
+		var key = fullName.substr( fullName.lastIndexOf( "." ) + 1 );
+		var heroBounds = spawnHeroStructures( block, key );
+
+		geometry = Ward.createStreetBuildings( block, effMinSq, gridChaos, sizeChaos, effEmpty, effAlley, model, heroBounds );
 
 		if (!model.isEnclosed( patch ))
 			filterOutskirts();
 
 		if (Std.is( this, PatriciateWard ) || Std.is( this, AdministrationWard )) {
-			buildBuildings( 0.32, 0.30, 0.35 );
+			buildBuildings( 0.45, 0.45, 0.55 );
 		} else if (Std.is( this, MerchantWard )) {
-			buildBuildings( 0.18, 0.24, 0.32 );
+			buildBuildings( 0.28, 0.38, 0.48 );
 		} else if (Std.is( this, CraftsmenWard ) || Std.is( this, GateWard )) {
-			buildBuildings( 0.0, 0.08, 0.18 );
+			buildBuildings( 0.08, 0.28, 0.42 );
 		} else {
-			buildBuildings( 0.0, 0.0, 0.0 );
+			buildBuildings( 0.0, 0.14, 0.30 );
 		}
 	}
 }

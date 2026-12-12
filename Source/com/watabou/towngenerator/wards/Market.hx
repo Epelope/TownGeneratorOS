@@ -43,6 +43,9 @@ class Market extends Ward {
 			object = Polygon.circle( 1 + Random.float() );
 		}
 
+		var block = getCityBlock();
+		geometry = [];
+
 		if (offset) {
 			var gravity = GeomUtils.interpolate( v0, v1 );
 			object.offset( GeomUtils.interpolate( patch.shape.centroid, gravity, 0.2 + Random.float() * 0.4 ) );
@@ -50,36 +53,43 @@ class Market extends Ward {
 			object.offset( patch.shape.centroid );
 		}
 
-		geometry = [object];
+		if (Ward.rectFitsPoly( block, object ) && Ward.polyClearsRiver( model, object ) && Ward.polyClearsTowers( model, object )) {
+			geometry.push( object );
+		} else {
+			var angObj = (v0 != null && v1 != null) ? Math.atan2( v1.y - v0.y, v1.x - v0.x ) : 0.0;
+			var fallbackObj = Ward.fitRectInPoly( block, angObj, 1.8, 1.8, 0.8, 0.8, null, model );
+			if (fallbackObj != null) {
+				object = fallbackObj;
+				geometry.push( object );
+			}
+		}
 
 		// Add neat rows of small rectangular market stalls around the plaza
-		var block = getCityBlock();
 		var c = block.centroid;
 		var angle = (v0 != null && v1 != null) ? Math.atan2( v1.y - v0.y, v1.x - v0.x ) : 0.0;
 		var u = new Point( Math.cos( angle ), Math.sin( angle ) );
 		var n = new Point( -u.y, u.x );
 		var objCenter = object.centroid;
 
-		for (row in [-1, 1]) {
-			var rowOffset = row * (2.6 + Random.float() * 0.8);
-			for (col in -2...3) {
-				if (Random.bool( 0.22 )) continue;
+		var blockArea = Math.abs( block.square );
+		var rows = blockArea > 260 ? [-2, -1, 1, 2] : [-1, 1];
+		var maxCol = blockArea > 260 ? 4 : 3;
+
+		for (row in rows) {
+			var rowOffset = row * (2.5 + Random.float() * 0.7);
+			for (col in -(maxCol - 1)...maxCol) {
+				if (Random.bool( 0.20 )) continue;
 				var pos = c.add( u.scale( col * 1.75 ) ).add( n.scale( rowOffset ) );
 				if (Point.distance( pos, objCenter ) < 2.2) continue;
 				var stall = Polygon.rect( 1.15, 0.7 );
 				stall.rotate( angle );
 				stall.offset( pos );
-				var fits = true;
-				for (v in stall) {
-					if (!com.watabou.towngenerator.building.Building.pointInPolygon( v, block )) {
-						fits = false;
-						break;
-					}
-				}
-				if (fits)
+				if (Ward.rectFitsPoly( block, stall ) && Ward.polyClearsRiver( model, stall ) && Ward.polyClearsTowers( model, stall ))
 					geometry.push( stall );
 			}
 		}
+
+		spawnHeroStructures( block, "Market", geometry, 2 );
 	}
 
 	public static function rateLocation( model:Model, patch:Patch ):Float {

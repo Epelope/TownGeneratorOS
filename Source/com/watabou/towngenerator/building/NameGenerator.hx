@@ -148,6 +148,18 @@ class NameGenerator {
 				[root + " Grove", "King's Park", root + " Commons", "Willow Green", root + " Meadow"].random();
 			case Farm:
 				[root + "fields", root + "croft", "Barley Downs", "Wheatridge", "Millfields"].random();
+			case TanneryWard:
+				["Tanneries", "Dyers' Row", "Fullers' End", "Leatherworks", root + " Vats"].random();
+			case MonasteryWard:
+				["St. " + root + " Abbey", "Abbey Hospital", "Greyfriars", root + " Cloister", "Spital Ward"].random();
+			case GranaryWard:
+				["Grain Hall", root + " Granary", "Cornhouse", "Tithe Barns"].random();
+			case UniversityWard:
+				["The Academy", "Collegium", root + " College", "Scholars' Quad", "Lyceum"].random();
+			case ArenaWard:
+				["The Arena", "Amphitheater", "Tourney Field", root + " Ring", "Grand Circus"].random();
+			case HarborWard:
+				[root + " Harbor", root + " Quays", "Old Docks", "Port Ward", root + " Anchorage"].random();
 			default:
 				root + " Ward";
 		};

@@ -3,6 +3,7 @@ package com.watabou.towngenerator.building;
 import openfl.errors.Error;
 import openfl.geom.Point;
 
+import com.watabou.geom.GeomUtils;
 import com.watabou.geom.Polygon;
 import com.watabou.utils.Random;
 
@@ -121,7 +122,7 @@ class CurtainWall {
 				gate.set( shape.smoothVertex( gate  ) );
 	}
 
-	public function buildTowers() {
+	public function buildTowers( maxSpan:Float=16.0 ) {
 		towers = [];
 		if (real) {
 			var len = shape.length;
@@ -129,6 +130,29 @@ class CurtainWall {
 				var t = shape[i];
 				if (!gates.contains( t ) && (segments[(i + len - 1) % len] || segments[i]))
 					towers.push( t );
+			}
+
+			// Add intermediate flanking towers along long straight curtain wall spans
+			for (i in 0...len) {
+				if (!segments[i]) continue;
+				var v0 = shape[i];
+				var v1 = shape[(i + 1) % len];
+				var segLen = Point.distance( v0, v1 );
+				if (segLen > maxSpan) {
+					var nMid = Math.floor( segLen / maxSpan );
+					for (k in 1...(nMid + 1)) {
+						var pt = GeomUtils.interpolate( v0, v1, k / (nMid + 1) );
+						var nearGate = false;
+						for (g in gates) {
+							if (Point.distance( pt, g ) < 4.5) {
+								nearGate = true;
+								break;
+							}
+						}
+						if (!nearGate)
+							towers.push( pt );
+					}
+				}
 			}
 		}
 	}

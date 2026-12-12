@@ -18,10 +18,21 @@ using com.watabou.utils.ArrayExtender;
 
 typedef Street = Polygon;
 
+enum BridgeStyle {
+	StoneArch;
+	WoodenTimber;
+	MarketBridge;
+	FortifiedBridge;
+}
+
 typedef Bridge = {
-	var start	: Point;
-	var end		: Point;
-	var width	: Float;
+	var start			: Point;
+	var end				: Point;
+	var path			: Array<Point>;
+	var startBankDir	: Point;
+	var endBankDir		: Point;
+	var width			: Float;
+	var style			: BridgeStyle;
 }
 
 class Model {
@@ -124,6 +135,13 @@ class Model {
 		optimizeJunctions();
 		buildWalls();
 		buildStreets();
+		// Build towers after buildStreets() so street smoothing at gates cannot shift vertices behind towers
+		if (innerWall != null)
+			innerWall.buildTowers( 22.0 );
+		if (wall != null)
+			wall.buildTowers( 16.0 );
+		if (citadel != null)
+			cast( citadel.ward, Castle ).wall.buildTowers( 16.0 );
 		if (riverNeeded)
 			buildRiver();
 		createWards();
@@ -221,13 +239,11 @@ class Model {
 
 			innerWall = new CurtainWall( true, this, corePatches, reserved );
 			degradeInnerWall();
-			innerWall.buildTowers();
 		}
 
 		border = new CurtainWall( wallsNeeded, this, inner, reserved );
 		if (wallsNeeded) {
 			wall = border;
-			wall.buildTowers();
 		}
 
 		var radius = border.getRadius();
@@ -240,7 +256,6 @@ class Model {
 
 		if (citadel != null) {
 			var castle = new Castle( this, citadel );
-			castle.wall.buildTowers();
 			citadel.ward = castle;
 
 			if (citadel.shape.compactness < 0.75)
@@ -456,6 +471,103 @@ class Model {
 			}
 	}
 
+	private function buildWardPlan( slots:Int ):Array<Class<Ward>> {
+		var plan:Array<Class<Ward>> = [];
+		var hasSea = waterbody != null && waterbody.length > 0;
+		var hasRiv = river != null && river.length >= 2;
+
+		// Keep ~68% of inner slots for residential & live-work quarters (Slum, Craftsmen, Merchant, Patriciate),
+		// capping non-housing civic/industrial/institutional wards at ~32% (min 2 for tiny towns).
+		var nonHousingBudget = slots <= 6 ? Std.int( Math.min( 2, slots ) ) : Std.int( Math.floor( slots * 0.32 ) );
+		var nonHousingCount = 0;
+
+		inline function addNonHousing( cls:Class<Ward>, minC:Int, maxC:Int ) {
+			var count = minC + (maxC > minC ? Random.int( 0, maxC - minC + 1 ) : 0);
+			for (_ in 0...count) {
+				if (plan.length < slots && nonHousingCount < nonHousingBudget) {
+					plan.push( cls );
+					nonHousingCount++;
+				}
+			}
+		}
+
+		if (nPatches < 9) {
+			// Small Town (~1-2k pop)
+			if (plaza == null) addNonHousing( Market, 1, 1 );
+			addNonHousing( Cathedral, 0, 1 );
+		} else if (nPatches < 14) {
+			// Large Town (~2-4k pop)
+			if (plaza == null) addNonHousing( Market, 1, 1 );
+			addNonHousing( Cathedral, 1, 1 );
+			if (hasSea) addNonHousing( HarborWard, 1, 1 );
+			addNonHousing( AdministrationWard, 0, 1 );
+			addNonHousing( GranaryWard, 0, 1 );
+			if (hasRiv) addNonHousing( TanneryWard, 0, 1 );
+			addNonHousing( MonasteryWard, 0, 1 );
+			addNonHousing( MilitaryWard, 0, 1 );
+			addNonHousing( Park, 0, 1 );
+		} else if (nPatches < 22) {
+			// Small City (~5-10k pop)
+			if (plaza == null) addNonHousing( Market, 1, 1 );
+			addNonHousing( Cathedral, 1, 1 );
+			addNonHousing( AdministrationWard, 1, 1 );
+			if (hasSea) addNonHousing( HarborWard, 1, 1 );
+			addNonHousing( GranaryWard, 1, 1 );
+			addNonHousing( MonasteryWard, 1, 1 );
+			if (hasRiv) addNonHousing( TanneryWard, 0, 1 );
+			addNonHousing( MilitaryWard, 1, 1 );
+			addNonHousing( Park, 0, 1 );
+		} else if (nPatches < 35) {
+			// Large City (~15-25k pop)
+			addNonHousing( Cathedral, 1, 1 );
+			addNonHousing( AdministrationWard, 1, 1 );
+			addNonHousing( Market, plaza == null ? 1 : 0, 1 );
+			if (hasSea) addNonHousing( HarborWard, 1, 1 );
+			addNonHousing( GranaryWard, 1, 1 );
+			addNonHousing( MonasteryWard, 1, 2 );
+			addNonHousing( TanneryWard, 1, 1 );
+			addNonHousing( MilitaryWard, 1, 2 );
+			addNonHousing( UniversityWard, 0, 1 );
+			addNonHousing( ArenaWard, 0, 1 );
+			addNonHousing( Park, 1, 2 );
+		} else {
+			// Metropolis (~30-80k+ pop)
+			addNonHousing( Cathedral, 1, 2 );
+			addNonHousing( AdministrationWard, 1, 2 );
+			addNonHousing( Market, 1, 2 );
+			if (hasSea) addNonHousing( HarborWard, 1, 2 );
+			addNonHousing( GranaryWard, 1, 2 );
+			addNonHousing( MonasteryWard, 1, 2 );
+			addNonHousing( TanneryWard, 1, 2 );
+			addNonHousing( MilitaryWard, 1, 2 );
+			addNonHousing( UniversityWard, 1, 1 );
+			addNonHousing( ArenaWard, 0, 1 );
+			addNonHousing( Park, 1, 2 );
+		}
+
+		// Allocate remaining housing & live-work slots proportionally to support the town's workforce
+		var housingSlots = slots - plan.length;
+		if (housingSlots > 0) {
+			var slumShare = hasSea ? 0.30 : 0.26;
+			var merchShare = nPatches < 14 ? 0.16 : 0.19;
+			var patriShare = nPatches < 9 ? 0.0 : (nPatches < 14 ? 0.10 : 0.13);
+
+			var nSlum = Math.max( nPatches >= 10 ? 1 : 0, Math.round( housingSlots * slumShare ) );
+			var nMerch = Math.max( nPatches >= 9 ? 1 : 0, Math.round( housingSlots * merchShare ) );
+			var nPatri = nPatches < 9 ? 0 : Math.max( nPatches >= 14 ? 1 : 0, Math.round( housingSlots * patriShare ) );
+
+			for (_ in 0...Std.int( nPatri )) if (plan.length < slots) plan.push( PatriciateWard );
+			for (_ in 0...Std.int( nMerch )) if (plan.length < slots) plan.push( MerchantWard );
+			for (_ in 0...Std.int( nSlum )) if (plan.length < slots) plan.push( Slum );
+		}
+
+		// Fill remaining inner slots with artisan/craft live-work guilds
+		while (plan.length < slots)
+			plan.push( CraftsmenWard );
+
+		return plan;
+	}
+
 	private function createWards():Void {
 		var unassigned = inner.copy();
 		if (plaza != null) {
@@ -471,29 +583,13 @@ class Model {
 					unassigned.remove( patch );
 				}
 
-		var wards = WARDS.copy();
-		// some shuffling
-		for (i in 0...Std.int(wards.length / 10)) {
-			var index = Random.int( 0, (wards.length - 1) );
-			var tmp = wards[index];
-			wards[index] = wards[index + 1];
-			wards[index+1] = tmp;
-		}
-
-		var hasUniversity = false;
-		var hasArena = false;
-		var hasHarbor = false;
+		var wards = buildWardPlan( unassigned.length );
 
 		// Assigning inner city wards
 		while (unassigned.length > 0) {
 			var bestPatch:Patch = null;
 
-			var wardClass:Class<Ward> = wards.length > 0 ? wards.shift() : Slum;
-			if ((wardClass == UniversityWard && hasUniversity) ||
-				(wardClass == ArenaWard && hasArena) ||
-				(wardClass == HarborWard && hasHarbor)) {
-				wardClass = CraftsmenWard;
-			}
+			var wardClass:Class<Ward> = wards.length > 0 ? wards.shift() : CraftsmenWard;
 
 			var rateFunc = Reflect.field( wardClass, "rateLocation" );
 
@@ -519,10 +615,6 @@ class Model {
 				}
 			}
 
-			if (wardClass == UniversityWard) hasUniversity = true;
-			else if (wardClass == ArenaWard) hasArena = true;
-			else if (wardClass == HarborWard) hasHarbor = true;
-
 			bestPatch.ward = Type.createInstance( wardClass, [this, bestPatch] );
 
 			unassigned.remove( bestPatch );
@@ -537,6 +629,25 @@ class Model {
 						patch.ward = new GateWard( this, patch );
 					}
 			}
+
+		// 1-2 compact extramural shantytown / fishing hamlet overspill clusters outside walls
+		if (wall != null && nPatches >= 14) {
+			var hasSea = waterbody != null && waterbody.length > 0;
+			var extCount = 0;
+			for (p in patches) {
+				if (extCount >= 2) break;
+				if (p.ward != null || p.withinCity || p.withinWalls || p.withinWater) continue;
+				if (Math.abs( p.shape.square ) > 2200) continue;
+				var adjWall = getNeighbours( p ).some( function( n:Patch ) return n.withinWalls || n.withinCity );
+				if (!adjWall) continue;
+				var adjSea = hasSea && waterbody.some( function( w:Patch ) return p.shape.borders( w.shape ) );
+				if (adjSea || Random.bool( 0.35 )) {
+					p.withinCity = true;
+					p.ward = adjSea ? new HarborWard( this, p ) : new Slum( this, p );
+					extCount++;
+				}
+			}
+		}
 
 		// Cemetery strictly outside walls (or on outer edge if unwalled)
 		var cemeteryCandidates = patches.filter( function( p:Patch ) {
@@ -688,17 +799,109 @@ class Model {
 							bDir.normalize( 1 );
 							rDir.normalize( 1 );
 							var sinAng = Math.abs( bDir.x * rDir.y - bDir.y * rDir.x );
-							var halfLen = (riverWidth * 0.55) / Math.max( 0.45, sinAng ) + 1.2;
+							var fallbackHalf = (riverWidth * 0.55) / Math.max( 0.45, sinAng ) + 1.1;
+							var targetBankDist = riverWidth * 0.52 + 0.55;
+
+							var pStart = findBankPoint( pt, bDir.scale( -1 ), targetBankDist, fallbackHalf );
+							var pEnd = findBankPoint( pt, bDir, targetBankDist, fallbackHalf );
+							var startBank = nearestRiverDir( pStart );
+							var endBank = nearestRiverDir( pEnd );
+							var span = Point.distance( pStart, pEnd );
+
+							var inCity = border != null && pointInPolygon( pt, border.shape );
+							var nearGate = false;
+							if (gates != null) {
+								for (gPt in gates) {
+									if (Point.distance( pt, gPt ) < 10.0) {
+										nearGate = true;
+										break;
+									}
+								}
+							}
+							var plazaPos = plaza != null ? plaza.shape.center : center;
+							var nearCore = cityRadius > 0 && Point.distance( pt, plazaPos ) < cityRadius * 0.52;
+
+							var style:BridgeStyle = if (!inCity) {
+								WoodenTimber;
+							} else if (nearGate) {
+								FortifiedBridge;
+							} else if (nearCore || (span > riverWidth * 1.15 && Random.bool( 0.55 ))) {
+								MarketBridge;
+							} else {
+								StoneArch;
+							}
+
+							var width = switch (style) {
+								case WoodenTimber: Ward.MAIN_STREET * 0.85;
+								case MarketBridge: Ward.MAIN_STREET * 1.95;
+								case FortifiedBridge: Ward.MAIN_STREET + 0.7;
+								case StoneArch: Ward.MAIN_STREET + 0.5;
+							};
+
+							// Generate a slightly wavy/bowed bridge centerline path
+							var chord = pEnd.subtract( pStart );
+							var u = chord.clone();
+							if (u.length > 0.001) u.normalize( 1 ) else u = bDir.clone();
+							var nVec = new Point( -u.y, u.x );
+							var bowScale = style == MarketBridge ? 0.45 : 1.0;
+							var bowAmp = (Random.float() - 0.5) * Math.min( 2.0, span * 0.13 ) * bowScale;
+							var sAmp = (Random.float() - 0.5) * Math.min( 1.1, span * 0.08 ) * bowScale;
+
+							var nPts = 9;
+							var path:Array<Point> = [];
+							for (k in 0...nPts) {
+								var tk = k / (nPts - 1);
+								var basePt = GeomUtils.interpolate( pStart, pEnd, tk );
+								var lat = Math.sin( tk * Math.PI ) * bowAmp + Math.sin( tk * Math.PI * 2 ) * sAmp;
+								path.push( basePt.add( nVec.scale( lat ) ) );
+							}
+
 							bridges.push( {
-								start: pt.subtract( bDir.scale( halfLen ) ),
-								end: pt.add( bDir.scale( halfLen ) ),
-								width: Ward.MAIN_STREET + 0.5
+								start: pStart,
+								end: pEnd,
+								path: path,
+								startBankDir: startBank,
+								endBankDir: endBank,
+								width: width,
+								style: style
 							} );
 						}
 					}
 				}
 			}
 		}
+	}
+
+	private function findBankPoint( origin:Point, stepDir:Point, targetDist:Float, fallbackDist:Float ):Point {
+		var step = 0.35;
+		var maxDist = Math.max( fallbackDist * 1.4, riverWidth * 2.2 );
+		var d = step;
+		while (d <= maxDist) {
+			var p = origin.add( stepDir.scale( d ) );
+			if (distToRiver( p ) >= targetDist)
+				return p;
+			d += step;
+		}
+		return origin.add( stepDir.scale( fallbackDist ) );
+	}
+
+	private function nearestRiverDir( p:Point ):Point {
+		if (river == null || river.length < 2)
+			return new Point( 1, 0 );
+		var bestD = Math.POSITIVE_INFINITY;
+		var bestDir = new Point( 1, 0 );
+		for (i in 0...river.length - 1) {
+			var d = pointToSegmentDist( p, river[i], river[i + 1] );
+			if (d < bestD) {
+				bestD = d;
+				var seg = river[i + 1].subtract( river[i] );
+				if (seg.length > 0.001) {
+					seg.normalize( 1 );
+					bestDir = seg;
+				}
+			}
+		}
+		return bestDir;
 	}
 
 	private static function pointToSegmentDist( p:Point, a:Point, b:Point ):Float {
@@ -769,7 +972,13 @@ class Model {
 							return polyClearsRiver( b.shape, minClearance )
 						);
 					}
+					if (patch.ward.heroStructures != null) {
+						patch.ward.heroStructures = patch.ward.heroStructures.filter( function( h:HeroStructure )
+							return polyClearsRiver( h.bounds, minClearance )
+						);
+					}
 				}
+				patch.ward.yardDetail = YardDetail.generate( this, patch.ward );
 			}
 		}
 	}

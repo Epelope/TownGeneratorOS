@@ -11,36 +11,70 @@ import com.watabou.towngenerator.building.Patch;
 
 class ArenaWard extends Ward {
 
+	public var innerRing : Polygon;
+
 	override public function createGeometry() {
 		var block = getCityBlock();
-		var center = block.centroid;
+		geometry = [];
+		innerRing = null;
+		if (block == null || block.length < 3 || Math.abs( block.square ) < 6.0)
+			return;
 
-		// Find minimum distance from centroid to any edge of block
-		var minRadius = Math.POSITIVE_INFINITY;
-		block.forEdge( function( p0:Point, p1:Point ) {
-			var d = GeomUtils.distance2line( p0.x, p0.y, p1.x - p0.x, p1.y - p0.y, center.x, center.y );
-			if (d < minRadius)
-				minRadius = d;
-		} );
+		var hasRiver = model != null && model.river != null && model.river.length >= 2;
+		var riverClear = hasRiver ? (model.riverWidth * 0.55 + 0.8) : 0.0;
+
+		function clearanceAt( pt:Point ):Float {
+			var minD = Math.POSITIVE_INFINITY;
+			block.forEdge( function( p0:Point, p1:Point ) {
+				var d = Ward.pointToSegmentDist( pt, p0, p1 );
+				if (d < minD) minD = d;
+			} );
+			if (hasRiver) {
+				var rd = model.distToRiver( pt ) - riverClear;
+				if (rd < minD) minD = rd;
+			}
+			if (model != null && model.wall != null && model.wall.towers != null) {
+				for (t in model.wall.towers) {
+					var td = Point.distance( pt, t ) - 2.1;
+					if (td < minD) minD = td;
+				}
+			}
+			if (model != null && model.innerWall != null && model.innerWall.towers != null) {
+				for (t in model.innerWall.towers) {
+					var td = Point.distance( pt, t ) - 1.45;
+					if (td < minD) minD = td;
+				}
+			}
+			return minD;
+		}
+
+		// Pick the widest dry interior point as arena center
+		var center = block.centroid;
+		var minRadius = com.watabou.towngenerator.building.Building.pointInPolygon( center, block ) ? clearanceAt( center ) : -1.0;
+		var bounds = block.getBounds();
+		for (gx in 1...5) {
+			for (gy in 1...5) {
+				var pt = new Point( bounds.left + bounds.width * (gx / 5.0), bounds.top + bounds.height * (gy / 5.0) );
+				if (com.watabou.towngenerator.building.Building.pointInPolygon( pt, block )) {
+					var d = clearanceAt( pt );
+					if (d > minRadius) {
+						minRadius = d;
+						center = pt;
+					}
+				}
+			}
+		}
+
+		if (minRadius * 0.88 < 1.5)
+			return;
 
 		// Orientation along longest edge
-		var v0:Point = block[0];
-		var v1:Point = block[1 % block.length];
-		var maxLen = -1.0;
-		block.forEdge( function( p0:Point, p1:Point ) {
-			var len = Point.distance( p0, p1 );
-			if (len > maxLen) {
-				maxLen = len;
-				v0 = p0;
-				v1 = p1;
-			}
-		} );
-		var angle = Math.atan2( v1.y - v0.y, v1.x - v0.x );
+		var angle = Ward.longestEdgeAngle( block );
 
-		var outerR = Math.max( 2.0, minRadius * 0.88 );
-		var innerR = outerR * 0.52;
+		var outerR = minRadius * 0.88;
+		var innerR = outerR * 0.50;
 		var aspect = 0.78 + Random.float() * 0.14;
-		var nSegs = 12;
+		var nSegs = 24;
 
 		var outerPts:Array<Point> = [];
 		var innerPts:Array<Point> = [];
@@ -67,17 +101,14 @@ class ArenaWard extends Ward {
 			) );
 		}
 
-		// Build polygonal ring segments around hollow central arena yard
-		geometry = [];
-		for (i in 0...nSegs) {
-			var next = (i + 1) % nSegs;
-			geometry.push( new Polygon( [
-				outerPts[i],
-				outerPts[next],
-				innerPts[next],
-				innerPts[i]
-			] ) );
-		}
+		var outerPoly = new Polygon( outerPts );
+		var innerPoly = new Polygon( innerPts );
+		// Ensure opposite winding so OpenFL punches a clean hollow arena floor
+		if ((outerPoly.square >= 0) == (innerPoly.square >= 0))
+			innerPoly.reverse();
+
+		geometry = [outerPoly];
+		innerRing = innerPoly;
 	}
 
 	public static function rateLocation( model:Model, patch:Patch ):Float {
