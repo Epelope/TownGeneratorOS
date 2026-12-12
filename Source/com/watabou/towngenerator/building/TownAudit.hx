@@ -247,6 +247,97 @@ class TownAudit {
 			}
 		}
 
+		// ---------- hedges: not in a road, the water or a farmhouse ----------
+		for (patch in model.patches) if (patch.ward != null && Std.isOfType( patch.ward, Farm )) {
+			var fm:Farm = cast patch.ward;
+			if (fm.hedges == null) continue;
+			var onRoad = false, wet = false, inHouse = false;
+			for (h in fm.hedges) {
+				if (!onRoad)
+					for (art in arteries) {
+						for (k in 0...art.length - 1)
+							if (segPointDist( art[k], art[k + 1], h.p ) < ROAD_HALF + h.r * 0.4) { onRoad = true; break; }
+						if (onRoad) { add( "hedge_on_road", h.p, "hedge growing across a road" ); break; }
+					}
+				if (!wet && inWater( model, h.p, h.r * 0.5 )) { wet = true; add( "hedge_in_water", h.p, "hedge growing in the water" ); }
+				if (!inHouse && fm.buildings != null)
+					for (bd in fm.buildings) if (polyPointDist( bd.shape, h.p ) < h.r * 0.4 || Model.pointInPolygon( h.p, bd.shape )) {
+						inHouse = true; add( "hedge_on_building", h.p, "hedge growing through a farm building" + (debug ? ' r=${h.r} geomIdx=${fm.geometry.indexOf( bd.shape )} ruin=${bd.state} ' + [for (v in bd.shape) fmt( v )].join( "" ) : "") ); break;
+					}
+			}
+		}
+
+		// ---------- boats and piers ----------
+		for (patch in model.patches) if (patch.ward != null && Std.isOfType( patch.ward, HarborWard )) {
+			var hw:HarborWard = cast patch.ward;
+			if (hw.piers == null) continue;
+			for (sh in model.ships) {
+				var u = new Point( Math.cos( sh.ang ), Math.sin( sh.ang ) );
+				var nn = new Point( -u.y, u.x );
+				var hull = new Polygon( [sh.p.add( u.scale( sh.len * 0.45 ) ).add( nn.scale( sh.wid * 0.4 ) ), sh.p.add( u.scale( sh.len * 0.45 ) ).subtract( nn.scale( sh.wid * 0.4 ) ),
+					sh.p.subtract( u.scale( sh.len * 0.45 ) ).subtract( nn.scale( sh.wid * 0.4 ) ), sh.p.subtract( u.scale( sh.len * 0.45 ) ).add( nn.scale( sh.wid * 0.4 ) )] );
+				for (pier in hw.piers) if (bodiesOverlap( hull, pier ) || Ward.polysOverlap( hull, pier, -0.05 )) { add( "ship_on_pier", sh.p, '${sh.kind} lying on a pier' ); break; }
+			}
+		}
+
+		// ---------- everything drawn in a ward (stalls, gardens, enclosures) keeps out of the streets ----------
+		for (patch in model.patches) {
+			var w = patch.ward;
+			if (w == null || w.geometry == null || !patch.withinCity) continue;
+			var hitG = false;
+			for (g in w.geometry) {
+				if (g == null || g.length < 3) continue;
+				for (art in arteries) {
+					for (k in 0...art.length - 1)
+						if (polySegDist( g, art[k], art[k + 1] ) < ROAD_HALF - 0.2) { hitG = true; break; }
+					if (hitG) break;
+				}
+				if (hitG) { add( "ward_shape_on_road", g.centroid, '${w.getLabel()} drawing reaches into a street' ); break; }
+			}
+		}
+
+		// ---------- a bridge carries a road: both its ends meet one ----------
+		for (br in model.bridges) {
+			for (end in [br.path[0], br.path[br.path.length - 1]]) {
+				var met = false;
+				for (art in arteries) {
+					for (k in 0...art.length - 1)
+						if (segPointDist( art[k], art[k + 1], end ) < 1.5) { met = true; break; }
+					if (met) break;
+				}
+				if (!met) { add( "bridge_dead_end", end, "bridge with no road at one end" ); break; }
+			}
+		}
+
+		// ---------- districts don't overlap: no patch's corner lies inside another patch ----------
+		var overlapFound = false;
+		for (pa in model.patches) {
+			if (overlapFound) break;
+			for (v in pa.shape) {
+				// (two pieces of river water lying over each other show nothing, so only land counts)
+				for (pb in model.patches) if (pb != pa && !(pa.withinWater && pb.withinWater) && pb.shape.indexOf( v ) == -1 &&
+					Model.pointInPolygon( v, pb.shape ) && polyEdgeDist( pb.shape, v ) > 0.3) {
+					add( "patches_overlap", v, 'district ${pa.ward != null ? pa.ward.getLabel() : "-"} reaches into ${pb.ward != null ? pb.ward.getLabel() : "-"}' +
+						(debug ? ' owners=' + [for (q in model.patches) if (q.shape.indexOf( v ) != -1) (q.ward != null ? q.ward.getLabel() : "-") + (q.withinCity ? "/city" : "") + (q.withinWater ? "/water" : "")].join( "," ) +
+						' street=${model.arteries.some( function( a ) return a.indexOf( v ) != -1 )} wall=${allWalls( model ).some( function( w ) return w.wall.shape.indexOf( v ) != -1 )} water=${model.waterVerts.exists( v )}' : "") );
+					overlapFound = true;
+					break;
+				}
+				if (overlapFound) break;
+			}
+		}
+
+		// ---------- every house stands inside its own ward ----------
+		for (patch in model.patches) {
+			var w = patch.ward;
+			if (w == null || w.buildings == null) continue;
+			for (bd in w.buildings) {
+				var out = false;
+				for (v in bd.shape) if (!Model.pointInPolygon( v, patch.shape ) && polyEdgeDist( patch.shape, v ) > 0.3) { out = true; break; }
+				if (out) { add( "building_outside_ward", bd.shape.centroid, '${w.getLabel()} house outside its ward' ); break; }
+			}
+		}
+
 		// ---------- houses on top of each other (across districts too) ----------
 		var grid = new Map<Int, Array<Polygon>>();
 		inline function cell( x:Float, y:Float ) return (Math.floor( x / 8 ) + 1000) * 4000 + (Math.floor( y / 8 ) + 1000);
@@ -263,7 +354,7 @@ class TownAudit {
 			var hit = false;
 			for (dx in -1...2) for (dy in -1...2) {
 				var l = grid.get( cell( c.x + dx * 8, c.y + dy * 8 ) );
-				if (l != null) for (o in l) if (bodiesOverlap( f, o )) { hit = true; if (debug) trace( footName.get( f ) + " / " + footName.get( o ) ); break; }
+				if (l != null) for (o in l) if (bodiesOverlap( f, o )) { hit = true; if (debug) trace( footName.get( f ) + " / " + footName.get( o ) + " " + [for (v in f) fmt( v )].join( "" ) + " | " + [for (v in o) fmt( v )].join( "" ) ); break; }
 			}
 			if (hit) add( "buildings_overlap", c, "two buildings on top of each other" );
 			if (!grid.exists( key )) grid.set( key, [] );
@@ -353,6 +444,20 @@ class TownAudit {
 			for (j in 0...model.ships.length)
 				if (i != j && Point.distance( model.ships[i].p, model.ships[j].p ) < 5.0) near++;
 			if (near >= 2) { add( "ships_crowded", model.ships[i].p, "boats crowded together" ); break; }
+		}
+
+		// ---------- names: none borrowed from elsewhere, none used twice ----------
+		var b = PlaceWords.borrowed( model.name );
+		if (b != null) add( "name_borrowed", new Point( 0, 0 ), b );
+		var seenNames = new Map<String, Bool>();
+		var allNames:Array<String> = [model.name];
+		for (patch in model.patches) if (patch.ward != null && patch.ward.name != null) allNames.push( patch.ward.name );
+		if (model.arteryNames != null) for (n in model.arteryNames) allNames.push( n );
+		if (model.gateNames != null) for (n in model.gateNames) allNames.push( n );
+		for (n in allNames) {
+			if (PlaceWords.borrowed( n ) != null) add( "name_borrowed", new Point( 0, 0 ), PlaceWords.borrowed( n ) );
+			if (seenNames.exists( n )) add( "name_twice", new Point( 0, 0 ), 'two places named "$n"' );
+			seenNames.set( n, true );
 		}
 
 		// ---------- names against the geometry ----------

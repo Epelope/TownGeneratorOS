@@ -72,4 +72,22 @@ class PlaceWords {
 
 	public static function bearingName( p:Point, from:Point ):String
 		return sectorOf( Math.atan2( p.y - from.y, p.x - from.x ) );
+
+	// Names of places from well-known books, films and games, and of real cities, that the name
+	// chains could put together by chance: a town of this world never bears one
+	public static var BORROWED:Array<String> = [
+		"winterfell", "riverrun", "highgarden", "dragonstone", "casterlyrock", "kingslanding", "oldtown", "harrenhal",
+		"stormsend", "sunspear", "eyrie", "dunwall", "karnaca", "ironforge", "stormwind", "dalaran", "orgrimmar",
+		"undercity", "darnassus", "gilneas", "lordaeron", "whiterun", "riften", "markarth", "windhelm", "solitude",
+		"falkreath", "winterhold", "dawnstar", "morthal", "rivendell", "mordor", "gondor", "rohan", "isengard",
+		"minastirith", "bree", "hobbiton", "lothlorien", "erebor", "dale", "esgaroth", "edoras", "helmsdeep", "osgiliath",
+		"hogwarts", "hogsmeade", "narnia", "neverwinter", "waterdeep", "baldursgate", "candlekeep", "novigrad", "vizima",
+		"oxenfurt", "kaermorhen", "lankhmar", "castlerock", "derry", "valencia", "kingsbridge", "anor", "lothric",
+		"anorlondo", "yharnam", "drangleic", "midgar", "kakariko", "hyrule", "ankhmorpork", "camelot", "avalon"
+	];
+
+	public static function borrowed( name:String ):Null<String> {
+		var k = ~/[^a-z]/g.replace( name.toLowerCase(), "" );
+		return BORROWED.indexOf( k ) != -1 ? 'a name taken from elsewhere ("$name")' : null;
+	}
 }

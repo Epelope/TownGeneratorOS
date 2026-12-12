@@ -85,3 +85,26 @@ $env:MAP='full'; python -I tools/export/noteborn_towns.py      # whole map
 
 Outputs: `<DATA>/towngen/<id>.json`, `<DATA>/plans_towngen.geojson`, `plan_labels_towngen.geojson`,
 `settlement_footprints_towngen.geojson`. Add `--force` to regenerate cached towns.
+
+## Checking towns for contradictions
+
+Every town is checked by `TownAudit` when it is built (walls across roads or rivers, houses in
+streets or water, overlapping buildings or districts, boats on land or piers, hedges on roads,
+names that don't fit the place, names used twice, and more). A town that fails is rebuilt from
+the next seed step, up to `Model.MAX_AUDIT_TRIES` (12) times.
+
+```
+node tools/export/towngen-export.js --audit --seeds 30 --sizes 6,10,15,24,36 --samples 3 --msgs 1
+```
+Builds every size × seed × coast/no coast and prints, per category, how many problems the first
+try had and how many were left in the town handed out (this should be 0). `--seed0 N` starts
+at another seed.
+
+```
+node tools/export/towngen-export.js --audit-town 24,61,1 --first 1
+```
+Checks one town (size, seed, coast) with debug traces; `--first 1` keeps the first try instead
+of rebuilding, to see a problem the rebuild would hide.
+
+In the web view, `?audit=1` draws a red ring on each problem, `?audit=first` shows the first
+try, and `?focus=x,y,zoom` (or `?focus=lighthouse,2`) centres the view on a point.

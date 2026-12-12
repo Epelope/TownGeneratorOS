@@ -20,20 +20,20 @@ class NameGenerator {
 
 	private static var CITY_SAMPLES:Array<Array<String>> = [
 		["al", "den", "ford"], ["rav", "en", "wood"], ["oak", "en", "hold"],
-		["ir", "on", "crest"], ["grey", "ha", "ven"], ["dun", "wall"],
+		["ir", "on", "crest"], ["grey", "ha", "ven"], ["dun", "mere"],
 		["sil", "ver", "brook"], ["high", "watch"], ["thorn", "bu", "ry"],
-		["kings", "bridge"], ["gold", "port"], ["storm", "helm"],
+		["kings", "mead"], ["gold", "port"], ["storm", "helm"],
 		["ash", "vale"], ["wind", "mere"], ["black", "wa", "ter"],
 		["red", "cliff"], ["white", "hart"], ["sun", "spire"],
 		["frost", "peak"], ["bright", "stead"], ["el", "der", "wick"],
 		["stone", "gate"], ["am", "ber", "hearth"], ["moon", "well"],
 		["fal", "con", "ridge"], ["bri", "ar", "ton"], ["wolf", "s", "burg"],
-		["crow", "nest"], ["val", "en", "cia"], ["cas", "tle", "rock"],
+		["crow", "nest"], ["val", "en", "ham"], ["cas", "tle", "combe"],
 		["west", "march"], ["east", "moor"], ["north", "keep"],
 		["south", "bay"], ["green", "hol", "low"], ["deep", "delve"],
-		["riv", "er", "run"], ["star", "fall"], ["shadow", "fen"],
-		["gold", "en", "fields"], ["mist", "ha", "ven"], ["iron", "forge"],
-		["drag", "on", "spire"], ["hart", "ford"], ["win", "ter", "fell"],
+		["rush", "ing", "ford"], ["star", "fall"], ["shadow", "fen"],
+		["gold", "en", "fields"], ["mist", "ha", "ven"], ["iron", "wick"],
+		["drag", "on", "spire"], ["hart", "ford"], ["win", "ter", "bourne"],
 		["sum", "mer", "hall"], ["daw", "n", "guard"], ["oak", "ridge"]
 	];
 
@@ -69,9 +69,10 @@ class NameGenerator {
 		for (sample in ROOT_SAMPLES)
 			rootChain.addSample( sample );
 
+		// One set for every kind of name: no ward, gate or street shares a name with another place
 		usedWardNames = new Map();
-		usedGateNames = new Map();
-		usedStreetNames = new Map();
+		usedGateNames = usedWardNames;
+		usedStreetNames = usedWardNames;
 	}
 
 	private function generateFromChain( chain:MarkovChain<String>, minLen:Int, maxLen:Int ):String {
@@ -96,9 +97,13 @@ class NameGenerator {
 	public function generateCityName( ?ctx:PlaceWords.PlaceContext ):String {
 		var name = generateFromChain( cityChain, 5, 14 );
 		for (_ in 0...60) {
-			if (ctx == null || PlaceWords.misfit( name, ctx ) == null) return name;
+			if ((ctx == null || PlaceWords.misfit( name, ctx ) == null) && PlaceWords.borrowed( name ) == null) {
+				usedWardNames[name] = true;
+				return name;
+			}
 			name = generateFromChain( cityChain, 5, 14 );
 		}
+		usedWardNames["Alden"] = true;
 		return "Alden";
 	}
 

@@ -95,7 +95,9 @@ class WaterCut {
 		return result;
 	}
 
-	private static inline var SAMPLE = 2.0;
+	// Fine enough that a bank dipping across an edge and back is not missed (a missed pair of
+	// crossings made the cut run along the curve through the neighbouring cell)
+	private static inline var SAMPLE = 0.5;
 
 	private static inline function lerp( a:Point, b:Point, t:Float ):Point
 		return new Point( a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t );

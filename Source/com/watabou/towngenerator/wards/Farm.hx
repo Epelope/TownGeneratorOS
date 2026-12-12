@@ -138,11 +138,12 @@ class Farm extends Ward {
 			if (Lambda.exists( model.lighthouseGround(), function( lg ) return Ward.polysOverlap( fp, lg, 0.6 ) )) continue;
 			// A field stops at the roadside: pulled back from a road that cuts its corner, or left
 			// as rough grazing if the road runs through it
-			if (!Ward.clearsWays( model, fp, 0.3 )) {
-				var pulled = parcels[pi].shrinkEq( Ward.MAIN_STREET * 0.75 );
+			// (far enough that the hedge along its edge stays off the road too)
+			if (!Ward.clearsWays( model, fp, -HEDGE_REACH )) {
+				var pulled = parcels[pi].shrinkEq( Ward.MAIN_STREET * 1.1 );
 				if (pulled == null || pulled.length < 3 || Math.abs( pulled.square ) < 8) continue;
 				fp = roundCorners( roundCorners( pulled ) );
-				if (!Ward.clearsWays( model, fp, 0.3 )) continue;
+				if (!Ward.clearsWays( model, fp, -HEDGE_REACH )) continue;
 			}
 
 			var tint = (pi * 3 + Random.int( 0, 6 )) % 6;
@@ -166,12 +167,31 @@ class Farm extends Ward {
 					var bp = GeomUtils.interpolate( v0, v1, bt );
 					var jx = (Random.float() - 0.5) * 0.28;
 					var jy = (Random.float() - 0.5) * 0.28;
-					if (Random.bool( 0.85 ))
-						hedges.push( {p: new Point( bp.x + jx, bp.y + jy ), r: 0.38 + Random.float() * 0.34 + (Random.bool( 0.08 ) ? 0.35 : 0.0), isOrchard: false} );
+					if (Random.bool( 0.85 )) {
+						var hp = new Point( bp.x + jx, bp.y + jy );
+						var hr = 0.38 + Random.float() * 0.34 + (Random.bool( 0.08 ) ? 0.35 : 0.0);
+						// a bush grows on the field's edge: not in the road, the water or the farmhouse
+						if (hedgeFits( hp, hr )) hedges.push( {p: hp, r: hr, isOrchard: false} );
+					}
 				}
 			}
 
 		}
+	}
+
+	// How far a field's hedge reaches out from the field's edge (the band is drawn 1.9 wide)
+	static inline var HEDGE_REACH = 1.0;
+
+	function hedgeFits( p:Point, r:Float ):Bool {
+		if (model.arteries != null)
+			for (art in model.arteries) for (k in 0...art.length - 1)
+				if (Ward.pointToSegmentDist( p, art[k], art[k + 1] ) < com.watabou.towngenerator.building.TownAudit.ROAD_HALF + r * 0.4 + 0.1) return false;
+		if (com.watabou.towngenerator.building.TownAudit.inWater( model, p, r * 0.5 + 0.1 )) return false;
+		var shapes = geometry.copy();
+		if (buildings != null) for (bd in buildings) shapes.push( bd.shape );
+		for (g in shapes)
+			if (Building.pointInPolygon( p, g ) || com.watabou.towngenerator.building.TownAudit.polyPointDist( g, p ) < r * 0.4 + 0.1) return false;
+		return true;
 	}
 
 	// Chaikin corner cutting: every corner replaced by two points a quarter along its edges

@@ -183,6 +183,33 @@ class Model {
 		} while (instance == null);
 	}
 
+	// Whether the districts around a corner still fit together: no corner of a neighbouring patch
+	// lies inside a patch that has this corner
+	public function outlinesHold( v:Point ):Bool {
+		var own = patchByVertex( v );
+		var near:Array<Patch> = [];
+		for (p in own) for (q in getNeighbours( p )) if (own.indexOf( q ) == -1 && near.indexOf( q ) == -1) near.push( q );
+		for (p in own) for (q in near.concat( own )) if (q != p)
+			for (c in q.shape) if (p.shape.indexOf( c ) == -1 && pointInPolygon( c, p.shape )) {
+				var d = Math.POSITIVE_INFINITY;
+				for (i in 0...p.shape.length) d = Math.min( d, pointToSegmentDist( c, p.shape[i], p.shape[(i + 1) % p.shape.length] ) );
+				if (d > 0.05) return false;
+			}
+		return true;
+	}
+
+	// Debug only: report any patch corner that lies inside another patch (outlines out of step)
+	private function debugPatches( stage:String ):Void {
+		for (pa in patches) for (v in pa.shape)
+			for (pb in patches) if (pb != pa && pb.shape.indexOf( v ) == -1 && pointInPolygon( v, pb.shape )) {
+				var d = Math.POSITIVE_INFINITY;
+				for (i in 0...pb.shape.length) d = Math.min( d, pointToSegmentDist( v, pb.shape[i], pb.shape[(i + 1) % pb.shape.length] ) );
+				if (d > 0.3) trace( 'after $stage: corner (${Math.round( v.x * 10 ) / 10},${Math.round( v.y * 10 ) / 10}) inside another patch by $d; ' +
+					'owner water=${pa.withinWater} river=${riverbed.indexOf( pa ) != -1} n=${pa.shape.length}; other water=${pb.withinWater} river=${riverbed.indexOf( pb ) != -1} n=${pb.shape.length}' +
+					(riverLine != null ? ' s=${Math.round( riverLine.locate( v ).s * 100 ) / 100} half=${riverWidth / 2}' : '') );
+			}
+	}
+
 	private function build():Void {
 		streets = [];
 		roads = [];
@@ -204,10 +231,15 @@ class Model {
 
 		// The sea and river are laid out first, so walls, streets and blocks are built around them
 		buildPatches();
+		if (TownAudit.debug) debugPatches( "buildPatches" );
 		optimizeJunctions();
+		if (TownAudit.debug) debugPatches( "optimizeJunctions" );
 		cutWater();
+		if (TownAudit.debug) debugPatches( "cutWater" );
 		buildWalls();
+		if (TownAudit.debug) debugPatches( "buildWalls" );
 		buildStreets();
+		if (TownAudit.debug) debugPatches( "buildStreets" );
 		findWaterGates();
 		// Build towers after buildStreets() so street smoothing at gates cannot shift vertices behind towers,
 		// and so no tower is put in a street. Where walls share a line (the castle against the town wall)
@@ -228,6 +260,7 @@ class Model {
 		// Rolled before the wards are placed, so a grand cathedral can claim a site big enough
 		grandCathedral = Random.bool( 0.15 );
 		createWards();
+		if (TownAudit.debug) debugPatches( "createWards" );
 		// The lighthouse site is chosen before anything is drawn on the land, so copses and yards keep off it
 		placeLighthouse();
 		buildGeometry();
@@ -481,9 +514,11 @@ class Model {
 					// nor may it pull a street against a wall
 					var old = street[i].clone();
 					street[i].set( to );
-					// nor across a bend of the river or a corner of the sea
+					// nor across a bend of the river or a corner of the sea, nor so that a district's
+					// outline swings over its neighbour's corners
 					if (TownAudit.streetHugsWall( this, street[i - 1], street[i] ) != null || TownAudit.streetHugsWall( this, street[i], street[i + 1] ) != null ||
-						(wetRun( street[i - 1], street[i] ) && !wetRun( street[i - 1], old )) || (wetRun( street[i], street[i + 1] ) && !wetRun( old, street[i + 1] )))
+						(wetRun( street[i - 1], street[i] ) && !wetRun( street[i - 1], old )) || (wetRun( street[i], street[i + 1] ) && !wetRun( old, street[i + 1] )) ||
+						!outlinesHold( street[i] ))
 						street[i].set( old );
 				}
 		}
@@ -628,15 +663,19 @@ class Model {
 				var v1:Point = w.shape[(index + 1) % w.shape.length];
 
 				if (v0 != v1 && Point.distance( v0, v1 ) < 8) {
+					// Every copy of v1 becomes v0: after an earlier merge a patch can hold the same
+					// corner twice (duplicates are cleared at the end), and replacing only the first
+					// copy left the other behind as a corner of that patch alone, poking into its
+					// neighbour once v0 moved
 					for (w1 in patchByVertex( v1 )) if (w1 != w) {
-						w1.shape[w1.shape.indexOf( v1 )] = v0;
+						for (i in 0...w1.shape.length) if (w1.shape[i] == v1) w1.shape[i] = v0;
 						wards2clean.push( w1 );
 					}
 
 					v0.addEq( v1 );
 					v0.scaleEq( 0.5 );
 
-					w.shape.remove( v1 );
+					while (w.shape.remove( v1 )) {}
 				}
 				index++;
 			}
@@ -1579,6 +1618,13 @@ class Model {
 				if (!TownAudit.inWater( this, q, margin )) return false;
 			if (!clearOfBridges( sh.p, sh.len / 2 + 0.8 )) return false;
 			for (o in ships) if (shipsClash( o, sh, 0.6 )) return false;
+			// not lying across a pier (its own or the next one along)
+			var hull = new Polygon( [sh.p.add( u.scale( sh.len * 0.45 ) ).add( nn.scale( sh.wid * 0.4 ) ), sh.p.add( u.scale( sh.len * 0.45 ) ).subtract( nn.scale( sh.wid * 0.4 ) ),
+				sh.p.subtract( u.scale( sh.len * 0.45 ) ).subtract( nn.scale( sh.wid * 0.4 ) ), sh.p.subtract( u.scale( sh.len * 0.45 ) ).add( nn.scale( sh.wid * 0.4 ) )] );
+			for (pt in patches) if (pt.ward != null && Std.isOfType( pt.ward, HarborWard )) {
+				var hw:HarborWard = cast pt.ward;
+				if (hw.piers != null) for (pier in hw.piers) if (Ward.polysOverlap( hull, pier, 0.15 )) return false;
+			}
 			// and no huddles: at most one other boat close by
 			if (ships.filter( function( o ) return Point.distance( o.p, sh.p ) < 5.0 ).length >= 1 &&
 				Lambda.exists( ships, function( o ) return Point.distance( o.p, sh.p ) < 5.0 &&

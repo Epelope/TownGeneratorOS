@@ -359,7 +359,7 @@ class YardDetail {
 			if (model.lighthouse != null && Point.distance( pt, model.lighthouse ) < 6.0) return false;
 			if (occupied != null)
 				for (op in occupied)
-					if (Building.pointInPolygon( pt, op ) || op.distance( pt ) < 2.4) return false;
+					if (Building.pointInPolygon( pt, op ) || TownAudit.polyPointDist( op, pt ) < 2.4) return false;
 			return true;
 		}
 
