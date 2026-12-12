@@ -55,6 +55,25 @@ class TownExport {
 	public static function main() {
 		var args:Array<String> = js.Syntax.code("process.argv.slice(2)");
 		var opts = parseArgs( args );
+		if (opts.exists( "audit-town" )) {
+			// --audit-town SIZE,SEED,COAST : every contradiction in one town
+			var a = opts.get( "audit-town" ).split( "," );
+			com.watabou.towngenerator.building.TownAudit.debug = true;
+			// --first: the first town that builds, before any rebuild for contradictions
+			if (opts.exists( "first" )) Model.MAX_AUDIT_TRIES = 1;
+			var m = new Model( Std.parseInt( a[0] ), Std.parseInt( a[1] ), null, null, null, a[2] == "1" );
+			var vs = opts.exists( "first" ) ? m.firstAudit : m.audit;
+			var lines = ['${m.name}: ${vs.length} (tries ${m.attempts})'];
+			for (v in vs) lines.push( '${v.cat}\t(${Math.round( v.x * 10 ) / 10},${Math.round( v.y * 10 ) / 10})\t${v.msg}' );
+			if (opts.exists( "bridges" ))
+				for (br in m.bridges) lines.push( 'bridge w${Math.round( br.width * 10 ) / 10} ' + [for (q in br.path) '(${Math.round( q.x )},${Math.round( q.y )})'].join( " " ) );
+			js.Syntax.code("process.stdout.write({0} + '\\n')", lines.join( "\n" ));
+			return;
+		}
+		if (opts.exists( "audit" )) {
+			runAudit( opts );
+			return;
+		}
 
 		var jobs:Array<Dynamic>;
 		if (opts.exists( "jobs" )) {
@@ -82,6 +101,71 @@ class TownExport {
 			}
 		}
 		if (failed > 0) js.Syntax.code("process.exitCode = 1");
+	}
+
+	// Generates many towns and counts the contradictions TownAudit finds in each:
+	//   --audit --seeds 40 --sizes 6,10,15,24,36 [--first 1] [--samples 3] [--json 1]
+	// "first" counts what the first try at each town had (before the generator built it again);
+	// "final" counts what is left in the towns it hands out, which should be nothing.
+	static function runAudit( opts:Map<String, String> ):Void {
+		var nSeeds = opts.exists( "seeds" ) ? Std.parseInt( opts.get( "seeds" ) ) : 30;
+		var seed0 = opts.exists( "seed0" ) ? Std.parseInt( opts.get( "seed0" ) ) : 1;
+		var sizes = [for (s in (opts.exists( "sizes" ) ? opts.get( "sizes" ) : "6,10,15,24,36").split( "," )) Std.parseInt( s )];
+		var nSamples = opts.exists( "samples" ) ? Std.parseInt( opts.get( "samples" ) ) : 3;
+		var first = new Map<String, Int>();
+		var fin = new Map<String, Int>();
+		var samples = new Map<String, Array<String>>();
+		var byMsg = new Map<String, Int>();
+		var towns = 0, rebuilt = 0, extraTries = 0, dirtyFirst = 0, dirtyFinal = 0;
+		var t0 = haxe.Timer.stamp();
+		for (size in sizes) for (coast in [0, 1]) for (s in seed0...seed0 + nSeeds) {
+			Model.cropMixOverride = null;
+			var model = new Model( size, s, null, null, null, coast == 1 );
+			towns++;
+			if (model.attempts > 1) { rebuilt++; extraTries += model.attempts - 1; }
+			if (model.firstAudit.length > 0) dirtyFirst++;
+			if (model.audit.length > 0) dirtyFinal++;
+			for (v in model.firstAudit) first.set( v.cat, (first.exists( v.cat ) ? first.get( v.cat ) : 0) + 1 );
+			for (v in model.audit) {
+				fin.set( v.cat, (fin.exists( v.cat ) ? fin.get( v.cat ) : 0) + 1 );
+			}
+			for (v in model.firstAudit) {
+				var key = v.cat + ": " + ~/[0-9.]+|"[^"]*"|^[^:]*: /g.replace( v.msg, "#" );
+				byMsg.set( key, (byMsg.exists( key ) ? byMsg.get( key ) : 0) + 1 );
+				if (!samples.exists( v.cat )) samples.set( v.cat, [] );
+				var l = samples.get( v.cat );
+				if (l.length < nSamples)
+					l.push( 'size=$size seed=$s coast=$coast  (${Math.round( v.x )},${Math.round( v.y )}) ${v.msg}' );
+			}
+		}
+		var cats = [for (k in first.keys()) k];
+		for (k in fin.keys()) if (cats.indexOf( k ) == -1) cats.push( k );
+		cats.sort( function( a, b ) return a < b ? -1 : 1 );
+		var lines = [];
+		lines.push( 'towns: $towns  (sizes ${sizes.join( "," )}, seeds $seed0..${seed0 + nSeeds - 1}, coast 0 and 1)  ${Math.round( haxe.Timer.stamp() - t0 )}s' );
+		lines.push( 'towns with contradictions: first try $dirtyFirst, handed out $dirtyFinal;  rebuilt $rebuilt towns ($extraTries extra tries)' );
+		lines.push( StringTools.rpad( "category", " ", 26 ) + StringTools.lpad( "first", " ", 8 ) + StringTools.lpad( "final", " ", 8 ) );
+		var tf = 0, tl = 0;
+		for (c in cats) {
+			var a = first.exists( c ) ? first.get( c ) : 0, b = fin.exists( c ) ? fin.get( c ) : 0;
+			tf += a; tl += b;
+			lines.push( StringTools.rpad( c, " ", 26 ) + StringTools.lpad( "" + a, " ", 8 ) + StringTools.lpad( "" + b, " ", 8 ) );
+		}
+		lines.push( StringTools.rpad( "TOTAL", " ", 26 ) + StringTools.lpad( "" + tf, " ", 8 ) + StringTools.lpad( "" + tl, " ", 8 ) );
+		if (opts.exists( "msgs" )) {
+			lines.push( "" );
+			var ks = [for (k in byMsg.keys()) k];
+			ks.sort( function( a, b ) return byMsg.get( b ) - byMsg.get( a ) );
+			for (k in ks) lines.push( StringTools.lpad( "" + byMsg.get( k ), " ", 6 ) + "  " + k );
+		}
+		if (nSamples > 0) {
+			lines.push( "" );
+			for (c in cats) if (samples.exists( c )) {
+				lines.push( c + ":" );
+				for (l in samples.get( c )) lines.push( "  " + l );
+			}
+		}
+		js.Syntax.code("process.stdout.write({0} + '\\n')", lines.join( "\n" ));
 	}
 
 	static function parseArgs( args:Array<String> ):Map<String, String> {
@@ -254,7 +338,7 @@ class TownExport {
 			for (t in w.gates)
 				gates.push( {type: "Point", coordinates: xy( t ), wall: kind, name: model.getGateName( t )} );
 		}
-		if (model.wallsNeeded) addWall( model.wall, "outer", true );
+		if (model.wallsNeeded) addWall( model.wall, "outer", false );
 		addWall( model.innerWall, "inner", false );
 		for (p in model.patches) if (Std.isOfType( p.ward, Castle )) addWall( (cast p.ward:Castle).wall, "castle", true );
 		if (!model.wallsNeeded && model.border != null) for (t in model.border.gates)
@@ -488,7 +572,7 @@ class TownExport {
 		var ships = [for (s in model.ships) {type: "Point", coordinates: xy( s.p ), angle: -s.ang}];
 		var waterGates:Array<Dynamic> = [];
 		for (wg in model.waterGates) {
-			var g:Dynamic = {type: "LineString", coordinates: [xy( wg.a ), xy( wg.b )], standing: wg.standing};
+			var g:Dynamic = {type: "LineString", coordinates: [xy( wg.a ), xy( wg.b )], standing: wg.standing, towers: [wg.towerA, wg.towerB]};
 			g.wall = wg.wall == model.wall ? "outer" : (wg.wall == model.innerWall ? "inner" : "castle");
 			waterGates.push( g );
 		}

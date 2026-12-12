@@ -7,6 +7,7 @@ import com.watabou.geom.Polygon;
 import com.watabou.utils.Random;
 
 import com.watabou.towngenerator.building.Model;
+import com.watabou.towngenerator.building.TownAudit;
 import com.watabou.towngenerator.building.Patch;
 
 using com.watabou.utils.PointExtender;
@@ -140,7 +141,8 @@ class HarborWard extends Ward {
 
 		if (placed.length == 0) {
 			var fallback = Ward.fitRectInPoly( block, Ward.longestEdgeAngle( block ), 6.0, 3.8, 1.4, 1.1, null, model );
-			if (fallback != null)
+			// not on top of a landmark that already stands here
+			if (fallback != null && !Lambda.exists( heroBounds, function( hb ) return Ward.polysOverlap( fallback, hb, 0.25 ) ))
 				placed.push( fallback );
 		}
 
@@ -155,8 +157,12 @@ class HarborWard extends Ward {
 
 			// Outward normal pointing away from patch centroid
 			var mid = GeomUtils.interpolate( edgeV0, edgeV1, 0.5 );
+			// Out to sea is the side the water is on (a long shore patch's centre can lie either way)
 			var normal = dir.rotate90().norm( 1.0 );
-			if (GeomUtils.scalar( normal.x, normal.y, mid.x - patch.shape.centroid.x, mid.y - patch.shape.centroid.y ) < 0)
+			if (TownAudit.inWater( model, mid.add( normal.scale( 2.0 ) ), 0 ) == TownAudit.inWater( model, mid.subtract( normal.scale( 2.0 ) ), 0 )) {
+				if (GeomUtils.scalar( normal.x, normal.y, mid.x - patch.shape.centroid.x, mid.y - patch.shape.centroid.y ) < 0)
+					normal.scaleEq( -1 );
+			} else if (!TownAudit.inWater( model, mid.add( normal.scale( 2.0 ) ), 0 ))
 				normal.scaleEq( -1 );
 
 			var nPiers = edgeLen > 20 ? 5 : (edgeLen > 14 ? 4 : (edgeLen > 9 ? 3 : 2));
@@ -170,7 +176,9 @@ class HarborWard extends Ward {
 				var pier = Polygon.rect( pierWidth, thisLen );
 				pier.rotate( angle );
 				pier.offset( new Point( base.x + normal.x * (thisLen * 0.42), base.y + normal.y * (thisLen * 0.42) ) );
-				if (Ward.polyClearsRiver( model, pier ) && Ward.polyClearsTowers( model, pier ))
+				// a pier runs out into the water
+				var tip = base.add( normal.scale( thisLen * 0.84 ) );
+				if (Ward.polyClearsRiver( model, pier ) && Ward.polyClearsTowers( model, pier ) && TownAudit.inWater( model, tip, 0.2 ))
 					piers.push( pier );
 			}
 
@@ -197,7 +205,8 @@ class HarborWard extends Ward {
 						var pier = Polygon.rect( 0.9, pLen );
 						pier.rotate( sAng );
 						pier.offset( new Point( base.x + sNorm.x * (pLen * 0.42), base.y + sNorm.y * (pLen * 0.42) ) );
-						if (Ward.polyClearsRiver( model, pier ) && Ward.polyClearsTowers( model, pier ))
+						var sTip = base.add( sNorm.scale( pLen * 0.84 ) );
+						if (Ward.polyClearsRiver( model, pier ) && Ward.polyClearsTowers( model, pier ) && TownAudit.inWater( model, sTip, 0.2 ))
 							piers.push( pier );
 					}
 				}

@@ -119,6 +119,16 @@ class HeroStructure {
 			addPart( parts, makePoly( c, u, n, 0, 0, 12, Math.min( w, h ) * 0.12 ), Water, 0.8 );
 	}
 
+	// What a landmark must stand beside to make sense: "sea", "river", "water" (either), or null
+	public static function siteNeeds( name:String ):Null<String> {
+		return switch (name) {
+			case "Port Lighthouse" | "Harbor Chain-Tower" | "Shipyard Drydock" | "Great Harbor Crane" | "Smugglers' Boathouse": "sea";
+			case "Waterwheel Fulling Mill" | "Watermill House": "river";
+			case "Sewer Sluice Gatehouse" | "Smugglers' Washhouse" | "Fish Smokehouse": "water";
+			default: null;
+		};
+	}
+
 	public static function getPool( districtKey:String ):Array<HeroSpec> {
 		return switch (districtKey) {
 			case "CraftsmenWard": [

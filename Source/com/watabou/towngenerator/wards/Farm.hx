@@ -134,6 +134,14 @@ class Farm extends Ward {
 			// Rounded, organic field outline (corners cut twice), as fields follow the lie of the land
 			var fp = roundCorners( roundCorners( parcels[pi] ) );
 			if (!Ward.polyClearsRiver( model, fp )) continue;
+			// A field stops at the roadside: pulled back from a road that cuts its corner, or left
+			// as rough grazing if the road runs through it
+			if (!Ward.clearsWays( model, fp, 0.3 )) {
+				var pulled = parcels[pi].shrinkEq( Ward.MAIN_STREET * 0.75 );
+				if (pulled == null || pulled.length < 3 || Math.abs( pulled.square ) < 8) continue;
+				fp = roundCorners( roundCorners( pulled ) );
+				if (!Ward.clearsWays( model, fp, 0.3 )) continue;
+			}
 
 			var tint = (pi * 3 + Random.int( 0, 6 )) % 6;
 			// Neighbouring fields of one farm grow different things

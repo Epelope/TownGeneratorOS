@@ -28,6 +28,10 @@ class StateManager {
 	public static var coast		: Null<Bool> = null;
 	public static var river		: Null<Bool> = null;
 	public static var innerWall	: Null<Bool> = null;
+	// ?audit=1 rings every contradiction TownAudit found, for checking the generator
+	public static var showAudit	: Bool = false;
+	// focus=x,y,zoom : open centred on a model point, zoomed in (for close inspection)
+	public static var focus		: Null<Array<Float>> = null;
 
 	private static function parseBoolParam( params:Dynamic, key:String ):Null<Bool> {
 		#if html5
@@ -54,6 +58,17 @@ class StateManager {
 			coast = parseBoolParam( params, COAST );
 			river = parseBoolParam( params, RIVER );
 			innerWall = parseBoolParam( params, INNER_WALL );
+			// audit=1 rings every contradiction; audit=first also keeps the first try instead of rebuilding
+			showAudit = params.get( "audit" ) == "1" || params.get( "audit" ) == "first";
+			if (params.get( "focus" ) != null) {
+				var parts = params.get( "focus" ).split( "," );
+				// focus=lighthouse,ZOOM centres on the town's lighthouse
+				if (parts[0] == "lighthouse") parts = ["nan", "nan"].concat( parts.slice( 1 ) );
+				var f = [for (v in parts) Std.parseFloat( v )];
+				if (f.length >= 3 && Math.isNaN( f[0] ) && !Math.isNaN( f[2] )) focus = f;
+				else if (f.length >= 3 && !Math.isNaN( f[0] ) && !Math.isNaN( f[1] ) && !Math.isNaN( f[2] )) focus = f;
+			}
+			if (params.get( "audit" ) == "first") com.watabou.towngenerator.building.Model.MAX_AUDIT_TRIES = 1;
 		}
 		#end
 	}

@@ -816,6 +816,17 @@ class TownScene extends Scene {
 		var scMin = Math.min( scaleX, scaleY );
 		var scMax = Math.max( scaleX, scaleY );
 		scale = (scMax / scMin > 2 ? scMax / 2 : scMin) * 0.5;
+		if (StateManager.focus != null) {
+			var f = StateManager.focus.copy();
+			if (Math.isNaN( f[0] )) {
+				var lh = Model.instance.lighthouse;
+				f[0] = lh != null ? lh.x : 0;
+				f[1] = lh != null ? lh.y : 0;
+			}
+			scale = scale * f[2];
+			map.x = rWidth / 2 - f[0] * scale;
+			map.y = rHeight / 2 - f[1] * scale;
+		}
 
 		if (buttons != null) {
 			buttons.x = rWidth - buttons.width - 1;

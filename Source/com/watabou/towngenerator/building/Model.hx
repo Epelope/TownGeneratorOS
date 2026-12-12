@@ -53,7 +53,7 @@ class Model {
 	public var coastNeeded		: Bool;
 	public var riverNeeded		: Bool;
 	public var innerWallNeeded	: Bool;
-	private var coastAngle		: Float;
+	public var coastAngle		: Float;	// the way out to sea
 	private var riverAngle		: Null<Float>;
 	public var harborIsland		: Null<Patch>;
 	// Rare features this town rolled: harbor_island, armory_hill, grand_cathedral, war_ruins, lighthouse
@@ -66,6 +66,14 @@ class Model {
 	// What the farms grow: crop ids from Crops with weights. Set before build() to match the region.
 	public static var cropMixOverride	: Null<Array<{id:String, w:Float}>> = null;
 	public var cropMix			: Array<{id:String, w:Float}>;
+	// Contradictions TownAudit found in the finished town, and in the first try at it
+	public var audit			: Array<TownAudit.Violation> = [];
+	public var firstAudit		: Array<TownAudit.Violation> = [];
+	public var attempts			: Int = 0;
+	private var audited			: Bool = false;
+
+	// Tower radius unit, as drawn (Brush.THICK_STROKE)
+	public static inline var TOWER_R = 1.8;
 
 	public static var WARDS:Array<Class<Ward>> = [
 		CraftsmenWard, CraftsmenWard, MerchantWard, CraftsmenWard, CraftsmenWard, Cathedral,
@@ -119,7 +127,8 @@ class Model {
 	// River banks (river water against land), as polylines
 	public var riverBanks	: Array<Array<Point>> = [];
 	// Wall stretches that cross the river
-	public var waterGates	: Array<{wall:CurtainWall, a:Point, b:Point, standing:Bool}>;
+	// towerA/towerB: whether a bank tower stands at that end (one tower per bank where walls meet)
+	public var waterGates	: Array<{wall:CurtainWall, a:Point, b:Point, standing:Bool, towerA:Bool, towerB:Bool}>;
 	public var ships		: Array<{p:Point, ang:Float}>;
 
 	private var coastCut	: WaterCutter;
@@ -127,7 +136,7 @@ class Model {
 	private var innerWater	: Array<Patch>;
 	private var cellRank	: Map<Patch, Int>;
 	private var innerCells	: Int;
-	private var waterVerts	: Map<Point, Bool>;
+	public var waterVerts	: Map<Point, Bool>;
 	private var seaEdges	: Map<Point, Array<Point>>;
 	private var riverEdges	: Map<Point, Array<Point>>;
 	// Cell edges that span the river from bank to bank: the only places a street can cross
@@ -153,6 +162,7 @@ class Model {
 		cropMix			= cropMixOverride != null && cropMixOverride.length > 0 ? cropMixOverride : Crops.DEFAULT_MIX;
 
 		do try {
+			attempts++;
 			build();
 			instance = this;
 		} catch (e:Error) {
@@ -177,6 +187,7 @@ class Model {
 		riverLine = null;
 		riverWidth = Ward.MAIN_STREET * (2.5 + Random.float() * 1.5);
 		innerWall = null;
+		merged = [];
 		corePatches = [];
 
 		// The sea and river are laid out first, so walls, streets and blocks are built around them
@@ -185,21 +196,30 @@ class Model {
 		cutWater();
 		buildWalls();
 		buildStreets();
-		// Build towers after buildStreets() so street smoothing at gates cannot shift vertices behind towers
-		if (innerWall != null)
-			innerWall.buildTowers( 22.0, waterVerts );
-		if (wall != null)
-			wall.buildTowers( 16.0, waterVerts );
-		if (citadel != null)
-			cast( citadel.ward, Castle ).wall.buildTowers( 16.0, waterVerts );
-		buildBridges();
 		findWaterGates();
+		// Build towers after buildStreets() so street smoothing at gates cannot shift vertices behind towers,
+		// and so no tower is put in a street. Where walls share a line (the castle against the town wall)
+		// the bigger towers go up first and the others keep off them.
+		var taken:Array<{p:Point, r:Float}> = [];
+		if (citadel != null) {
+			var cw = cast( citadel.ward, Castle ).wall;
+			cw.buildTowers( this, 16.0, TOWER_R * 1.5, TOWER_R * 1.2 );
+			taken = taken.concat( cw.towerDiscs( TOWER_R * 1.5, TOWER_R * 1.2 ) );
+		}
+		if (wall != null) {
+			wall.buildTowers( this, 16.0, TOWER_R * 1.15, TOWER_R * 0.92, taken );
+			taken = taken.concat( wall.towerDiscs( TOWER_R * 1.15, TOWER_R * 0.92 ) );
+		}
+		if (innerWall != null)
+			innerWall.buildTowers( this, 22.0, TOWER_R * 0.78 * 1.25, TOWER_R * 0.78, taken );
+		buildBridges();
 		// Rolled before the wards are placed, so a grand cathedral can claim a site big enough
 		grandCathedral = Random.bool( 0.15 );
 		createWards();
+		// The lighthouse site is chosen before anything is drawn on the land, so copses and yards keep off it
+		placeLighthouse();
 		buildGeometry();
 		addWarDamage();
-		placeLighthouse();
 		features = [];
 		if (harborIsland != null) features.push( "harbor_island" );
 		if (armoryHill != null) features.push( "armory_hill" );
@@ -209,7 +229,17 @@ class Model {
 		if (lighthouse != null) features.push( "lighthouse" );
 		ships = findMooredShips();
 		generateNames();
+		// The town is checked for contradictions (walls on bridges, towers in streets, houses in the
+		// water, names that don't fit...). One that has any is built again from the next random state,
+		// up to a limit; the last try is kept as it is, with its audit, if none came out clean.
+		audit = TownAudit.check( this );
+		if (!audited) { firstAudit = audit; audited = true; }
+		if (audit.length > 0 && attempts < MAX_AUDIT_TRIES)
+			throw new Error( "Town has contradictions: " + TownAudit.summary( audit ) );
 	}
+
+	// How many tries a town gets to come out without contradictions (1 = keep the first that builds)
+	public static var MAX_AUDIT_TRIES = 12;
 
 	private function buildPatches():Void {
 		var sa = Random.float() * 2 * Math.PI;
@@ -315,6 +345,7 @@ class Model {
 		if (wallsNeeded) {
 			wall = border;
 		}
+		mergeInnerWall();
 
 		var radius = border.getRadius();
 		patches = patches.filter( function( p:Patch ) return p.shape.distance( center ) < radius * 3 );
@@ -334,6 +365,26 @@ class Model {
 				throw new Error( "Bad citadel shape!" );
 
 			gates = gates.concat( castle.wall.gates );
+			mergeInnerWall();
+		}
+	}
+
+	// Where the inner wall runs along the town wall or the castle wall it is that wall: it isn't
+	// built twice. Those stretches are dropped from the inner wall (and are no ruins either).
+	public var merged : Array<Bool> = [];
+	private function mergeInnerWall():Void {
+		if (innerWall == null) return;
+		var len = innerWall.shape.length;
+		if (merged.length != len) merged = [for (_ in 0...len) false];
+		for (w in [wall, citadel != null && citadel.ward != null ? cast( citadel.ward, Castle ).wall : null]) {
+			if (w == null) continue;
+			for (i in 0...len) {
+				var a = innerWall.shape[i], b = innerWall.shape[(i + 1) % len];
+				if (w.shape.findEdge( a, b ) != -1 || w.shape.findEdge( b, a ) != -1) {
+					merged[i] = true;
+					innerWall.segments[i] = false;
+				}
+			}
 		}
 	}
 
@@ -405,50 +456,93 @@ class Model {
 
 	private function buildStreets():Void {
 
+		// Wall points (gates above all: a road and a street joined through a gate have it in the middle)
+		// stay put, or smoothing the street would bend the wall into it
+		var fixedPts = new Map<Point, Bool>();
+		for (w in [wall, innerWall, citadel != null ? cast( citadel.ward, Castle ).wall : null])
+			if (w != null) for (v in w.shape) fixedPts.set( v, true );
 		function smoothStreet( street:Street ):Void {
 			var smoothed = street.smoothVertexEq( 3 );
 			for (i in 1...street.length-1)
-				if (!waterVerts.exists( street[i] ))
-					street[i].set( dryMove( street[i], smoothed[i] ) );
+				if (!waterVerts.exists( street[i] ) && !fixedPts.exists( street[i] )) {
+					var to = dryMove( street[i], smoothed[i] );
+					// nor may it pull a street against a wall
+					var old = street[i].clone();
+					street[i].set( to );
+					// nor across a bend of the river or a corner of the sea
+					if (TownAudit.streetHugsWall( this, street[i - 1], street[i] ) != null || TownAudit.streetHugsWall( this, street[i], street[i + 1] ) != null ||
+						(wetRun( street[i - 1], street[i] ) && !wetRun( street[i - 1], old )) || (wetRun( street[i], street[i + 1] ) && !wetRun( old, street[i + 1] )))
+						street[i].set( old );
+				}
 		}
 
-		topology = new Topology( this );
+		// A gate no street can reach (its only way in runs along the wall) is walled up, and the
+		// streets are laid out again without it; a wall left with no gate can't be used
+		var walled = [wall, innerWall, citadel != null ? cast( citadel.ward, Castle ).wall : null, border];
+		while (true) {
+			streets = [];
+			roads = [];
+			topology = new Topology( this );
+			var unreachable:Array<Point> = [];
 
-		for (gate in gates) {
-			// Each gate is connected to the nearest corner of the plaza or to the central junction
-			var end:Point = plaza != null ?
-				plaza.shape.min( function( v ) return Point.distance( v, gate ) ) :
-				center;
+			for (gate in gates) {
+				// Each gate is connected to the nearest corner of the plaza or to the central junction
+				var free = plaza != null ? plaza.shape.filter( function( v ) return !topology.isBlocked( v ) ) : [];
+				var end:Point = free.length > 0 ?
+					free.min( function( v ) return Point.distance( v, gate ) ) :
+					center;
 
-			var street = topology.buildPath( gate, end, topology.outer );
-			if (street != null) {
-				streets.push( street );
+				var street = topology.buildPath( gate, end, topology.outer );
+				if (street != null) {
+					streets.push( street );
 
-				if (border.gates.contains( gate )) {
-					var dir = gate.norm( 1000 );
-					var start = null;
-					var dist = Math.POSITIVE_INFINITY;
-					for (p in topology.node2pt) {
-						var d = Point.distance( p, dir );
-						if (d < dist) {
-							dist = d;
-							start = p;
+					if (border.gates.contains( gate )) {
+						var dir = gate.norm( 1000 );
+						var start = null;
+						var dist = Math.POSITIVE_INFINITY;
+						for (p in topology.node2pt) {
+							var d = Point.distance( p, dir );
+							if (d < dist) {
+								dist = d;
+								start = p;
+							}
+						}
+
+						var road = topology.buildPath( start, gate, topology.inner );
+						if (road != null)
+							roads.push( road );
+						else if (wall != null && distToWater( gate ) > 6) {
+							// a town gate with no road out to the country (and no water to open on to)
+							streets.remove( street );
+							unreachable.push( gate );
 						}
 					}
+				} else
+					unreachable.push( gate );
+			}
 
-					var road = topology.buildPath( start, gate, topology.inner );
-					if (road != null)
-						roads.push( road );
+			if (unreachable.length == 0) break;
+			for (g in unreachable) {
+				gates.remove( g );
+				for (w in walled) if (w != null) {
+					w.gates.remove( g );
+					if (w.gates.length == 0) throw new Error( "Unable to build a street!" );
 				}
-			} else
-				throw new Error( "Unable to build a street!" );
+			}
 		}
 
+		// The ruined stretches of the inner wall become streets, but not where the wall still stands
+		// at either end (a street would run into the end tower), nor across the water
 		if (innerWall != null) {
 			var len = innerWall.shape.length;
+			var sh = innerWall.shape;
+			var sg = innerWall.segments;
 			for (i in 0...len)
-				if (!innerWall.segments[i])
-					streets.push( [innerWall.shape[i], innerWall.shape[(i + 1) % len]] );
+				if (!sg[i] && !sg[(i + len - 1) % len] && !sg[(i + 1) % len] && !merged[i] &&
+					!isWaterEdge( sh[i], sh[(i + 1) % len] ) &&
+					!TownAudit.inWater( this, GeomUtils.interpolate( sh[i], sh[(i + 1) % len] ), 0 ) &&
+					TownAudit.streetHugsWall( this, sh[i], sh[(i + 1) % len] ) == null)
+					streets.push( [sh[i], sh[(i + 1) % len]] );
 		}
 
 		tidyUpRoads();
@@ -780,7 +874,9 @@ class Model {
 				if (area < 250 || area > 2500) return false;
 				// next to town, but not crossed by the river or touching the sea
 				var nb = getNeighbours( p );
-				return nb.some( function( n:Patch ) return n.withinCity ) && !nb.some( function( n:Patch ) return n.withinWater );
+				// (a neighbour test misses water that touches only at a corner or runs along an edge)
+				return nb.some( function( n:Patch ) return n.withinCity ) && !nb.some( function( n:Patch ) return n.withinWater ) &&
+					!touchesSea( p ) && !touchesRiver( p );
 			} );
 			if (hillCands.length > 0) {
 				// the nearest good hill, so the fort overlooks the town
@@ -1151,6 +1247,8 @@ class Model {
 					var b = sh[(i + j) % len];
 					if (bankOf( b ) != -sa) continue;
 					if (seen.exists( b ) && seen.get( b ).indexOf( a ) != -1) continue;
+					// A bridge goes across the river: not a long slant that runs along it
+					if (!crossesSquarely( a, b )) continue;
 					if (!seen.exists( a )) seen.set( a, [] );
 					seen.get( a ).push( b );
 					bridgeLinks.push( [a, b] );
@@ -1159,12 +1257,32 @@ class Model {
 		}
 	}
 
+	// Whether a bank-to-bank line crosses the river at 45 degrees or more and isn't much longer
+	// than the river is wide
+	public function crossesSquarely( a:Point, b:Point ):Bool {
+		var d = b.subtract( a );
+		var len = d.length;
+		if (len < 0.001 || len > riverWidth * 2.5) return false;
+		var t = nearestRiverDir( GeomUtils.interpolate( a, b, 0.5 ) );
+		if (t == null || t.length < 0.001) return true;
+		var cos = Math.abs( (d.x * t.x + d.y * t.y) / (len * t.length) );
+		return cos <= Math.cos( Math.PI / 4 );
+	}
+
 	// Where a point being smoothed may go: back where it was if the move would put it in the water
 	// (or within a step of the shore), so smoothing walls and streets never drags land into the sea
 	public function dryMove( from:Point, to:Point ):Point {
 		if (coastCut != null && coastCut.f( to ) > -1.0) return from;
 		if (riverLine != null && Math.abs( riverLine.locate( to ).s ) < riverWidth / 2 + 1.0) return from;
 		return to;
+	}
+
+	// Whether the straight line a-b runs through the water (other than as a river crossing)
+	public function wetRun( a:Point, b:Point ):Bool {
+		if (bridgeLinks != null && Lambda.exists( bridgeLinks, function( l ) return (l[0] == a && l[1] == b) || (l[0] == b && l[1] == a) )) return false;
+		for (k in 1...8)
+			if (TownAudit.inWater( this, GeomUtils.interpolate( a, b, k / 8 ), 0.5 )) return true;
+		return false;
 	}
 
 	// Whether the straight line a-b runs inside the polygon and clear of the water
@@ -1247,7 +1365,10 @@ class Model {
 		function crossesWater( a:Point, b:Point ):Bool
 			return isRiverEdge( a, b ) && !(landEdges.exists( a ) && landEdges.get( a ).indexOf( b ) != -1);
 
-		var walls = [wall, innerWall, citadel != null ? cast( citadel.ward, Castle ).wall : null];
+		// The castle first, then the town wall, then the inner wall: where two cross the river at the
+		// same place, the bigger wall's bank towers stand and the other's don't
+		var walls = [citadel != null ? cast( citadel.ward, Castle ).wall : null, wall, innerWall];
+		var bankTowers:Array<{p:Point, r:Float}> = [];
 		for (w in walls) if (w != null) {
 			var len = w.shape.length;
 			// Start from an edge on land so no run is split across the start of the loop
@@ -1258,6 +1379,7 @@ class Model {
 					break;
 				}
 			if (start == -1) continue;
+			var runs:Array<{first:Int, n:Int}> = [];
 			var k = 1;
 			while (k <= len) {
 				var i = (start + k) % len;
@@ -1265,17 +1387,153 @@ class Model {
 					k++;
 					continue;
 				}
-				var first = i;
-				var standing = true;
 				var n = 0;
-				while (n < len && crossesWater( w.shape[(first + n) % len], w.shape[(first + n + 1) % len] )) {
-					standing = standing && w.segments[(first + n) % len];
+				while (n < len && crossesWater( w.shape[(i + n) % len], w.shape[(i + n + 1) % len] ))
 					n++;
-				}
-				waterGates.push( {wall: w, a: w.shape[first], b: w.shape[(first + n) % len], standing: standing} );
+				runs.push( {first: i, n: n} );
 				k += n;
 			}
+			// Two crossings a step apart (a sliver of bank between them) are one river gate
+			var r = 0;
+			while (r < runs.length - 1) {
+				var a = runs[r], b = runs[r + 1];
+				var gapEnd = (a.first + a.n) % len;
+				var gap = 0.0, steps = 0;
+				var j = gapEnd;
+				while (j != b.first && steps < len) {
+					gap += Point.distance( w.shape[j], w.shape[(j + 1) % len] );
+					j = (j + 1) % len;
+					steps++;
+				}
+				if (gap < 4.5) {
+					a.n = a.n + steps + b.n;
+					runs.splice( r + 1, 1 );
+				} else
+					r++;
+			}
+			var rT = TOWER_R * (w == innerWall ? 0.78 : 1.0) * 1.05;
+			// A bank tower keeps off other bank towers and off the streets along the bank
+			function free( p:Point ):Bool {
+				for (q in bankTowers) if (Point.distance( q.p, p ) < (q.r + rT) * 0.9) return false;
+				if (arteries != null)
+					for (art in arteries) for (k in 0...art.length - 1)
+						if (TownAudit.segPointDist( art[k], art[k + 1], p ) < rT + TownAudit.ROAD_HALF) return false;
+				return true;
+			}
+			for (run in runs) {
+				var standing = true;
+				for (m in 0...run.n) standing = standing && w.segments[(run.first + m) % len];
+				var pa = w.shape[run.first], pb = w.shape[(run.first + run.n) % len];
+				var ta = standing && free( pa );
+				if (ta) bankTowers.push( {p: pa, r: rT} );
+				var tb = standing && free( pb );
+				if (tb) bankTowers.push( {p: pb, r: rT} );
+				waterGates.push( {wall: w, a: pa, b: pb, standing: standing, towerA: ta, towerB: tb} );
+			}
 		}
+	}
+
+	// ---------- where things are: water, bridges and the hill, for placing and naming ----------
+
+	public function touchesSea( p:Patch ):Bool {
+		if (seaEdges != null) for (v in p.shape) if (seaEdges.exists( v )) return true;
+		return false;
+	}
+
+	public function touchesRiver( p:Patch ):Bool {
+		if (riverEdges != null) for (v in p.shape) if (riverEdges.exists( v )) return true;
+		return false;
+	}
+
+	public function hasWater():Bool
+		return (waterbody != null && waterbody.length > 0) || (river != null && river.length >= 2);
+
+	public function distToSea( pt:Point ):Float {
+		var best = Math.POSITIVE_INFINITY;
+		if (coastline != null)
+			for (l in coastline) for (i in 0...l.length - 1) {
+				var d = pointToSegmentDist( pt, l[i], l[i + 1] );
+				if (d < best) best = d;
+			}
+		return best;
+	}
+
+	// Distance to the nearest shore or river bank
+	public function distToWater( pt:Point ):Float
+		return Math.min( distToSea( pt ), distToRiver( pt ) - riverWidth / 2 );
+
+	// Whether a site (a landmark's footprint) has what it needs beside it: "sea", "river" or "water"
+	public function siteHas( need:String, poly:Polygon ):Bool {
+		var dSea = Math.POSITIVE_INFINITY, dRiv = Math.POSITIVE_INFINITY;
+		for (v in poly) {
+			dSea = Math.min( dSea, distToSea( v ) );
+			dRiv = Math.min( dRiv, distToRiver( v ) - riverWidth / 2 );
+		}
+		return switch (need) {
+			case "sea": dSea < 6;
+			case "river": dRiv < 6;
+			default: dSea < 6 || dRiv < 6;
+		};
+	}
+
+	function bridgeNear( pt:Point, d:Float ):Bool {
+		if (bridges != null) for (b in bridges)
+			if (Point.distance( b.path[Std.int( b.path.length / 2 )], pt ) < d) return true;
+		return false;
+	}
+
+	public function townPlace():PlaceWords.PlaceContext
+		return {
+			sea: waterbody != null && waterbody.length > 0,
+			river: river != null && river.length >= 2,
+			bridge: bridges != null && bridges.length > 0,
+			hill: armoryHill != null,
+			crops: null
+		};
+
+	public function wardPlace( patch:Patch ):PlaceWords.PlaceContext {
+		var onBridge = false;
+		if (bridges != null) for (b in bridges) {
+			var mid = b.path[Std.int( b.path.length / 2 )];
+			if (pointInPolygon( mid, patch.shape ) || TownAudit.polyPointDist( patch.shape, b.start ) < 3 || TownAudit.polyPointDist( patch.shape, b.end ) < 3) {
+				onBridge = true;
+				break;
+			}
+		}
+		var crops:Array<String> = null;
+		if (Std.isOfType( patch.ward, Farm )) {
+			crops = [];
+			var f:Farm = cast patch.ward;
+			if (f.fields != null) for (fd in f.fields) if (crops.indexOf( fd.crop ) == -1) crops.push( fd.crop );
+		}
+		return {
+			sea: touchesSea( patch ),
+			river: touchesRiver( patch ),
+			bridge: onBridge,
+			hill: armoryHill != null && (patch == armoryHill || patch.shape.borders( armoryHill.shape )),
+			crops: crops
+		};
+	}
+
+	public function pointPlace( pt:Point ):PlaceWords.PlaceContext
+		return {
+			sea: distToSea( pt ) < 6,
+			river: distToRiver( pt ) - riverWidth / 2 < 6,
+			bridge: bridgeNear( pt, 10 ),
+			hill: armoryHill != null && TownAudit.polyPointDist( armoryHill.shape, pt ) < 4,
+			crops: null
+		};
+
+	public function streetPlace( street:Array<Point> ):PlaceWords.PlaceContext {
+		var sea = false, riv = false, br = false;
+		for (i in 0...street.length) {
+			var v = street[i];
+			if (seaEdges != null && seaEdges.exists( v )) sea = true;
+			if (riverEdges != null && riverEdges.exists( v )) riv = true;
+			if (i > 0) for (l in bridgeLinks)
+				if ((l[0] == v && l[1] == street[i - 1]) || (l[1] == v && l[0] == street[i - 1])) br = true;
+		}
+		return {sea: sea, river: riv || br, bridge: br, hill: false, crops: null};
 	}
 
 	public function isWaterPoint( pt:Point ):Bool {
@@ -1317,19 +1575,30 @@ class Model {
 				if (i % 2 != 0) continue;
 				var rp = river[i];
 				if (Point.distance( rp, center ) > cityRadius * 1.6) continue;
-				var clearBridge = true;
-				for (br in bridges)
-					if (Point.distance( rp, br.start ) < 4.5 || Point.distance( rp, br.end ) < 4.5) {
-						clearBridge = false;
-						break;
-					}
-				if (clearBridge && isWaterPoint( rp )) {
+				if (clearOfBridges( rp, 2.5 ) && isWaterPoint( rp )) {
 					var dir = river[i + 1].subtract( river[i - 1] );
 					spots.push( {p: rp, ang: Math.atan2( dir.y, dir.x )} );
 				}
 			}
 
+		// no boat is moored under a bridge, wherever it ties up, nor on top of another boat
+		var kept:Array<{p:Point, ang:Float}> = [];
+		for (sp in spots)
+			if (clearOfBridges( sp.p, 1.5 ) && !Lambda.exists( kept, function( k ) return Point.distance( k.p, sp.p ) < SHIP_GAP ))
+				kept.push( sp );
+		spots = kept;
 		return spots.slice( 0, Std.int( Math.min( 18, spots.length ) ) );
+	}
+
+	// Closest two moored boats may lie (a boat is drawn up to 2.1 long)
+	public static inline var SHIP_GAP = 3.0;
+
+	// Whether a point is clear of every bridge deck by pad
+	private function clearOfBridges( p:Point, pad:Float ):Bool {
+		for (br in bridges)
+			for (k in 0...br.path.length - 1)
+				if (pointToSegmentDist( p, br.path[k], br.path[k + 1] ) < br.width / 2 + pad) return false;
+		return true;
 	}
 
 	private function nearestRiverDir( p:Point ):Point {
@@ -1371,7 +1640,7 @@ class Model {
 		return minD;
 	}
 
-	private static function pointInPolygon( p:Point, poly:Polygon ):Bool {
+	public static function pointInPolygon( p:Point, poly:Polygon ):Bool {
 		var inside = false;
 		var n = poly.length;
 		var j = n - 1;
@@ -1448,19 +1717,20 @@ class Model {
 
 	private function generateNames():Void {
 		var gen = new NameGenerator();
-		name = gen.generateCityName();
+		// Every name is chosen to fit where the place is: its water, bridges and hills
+		name = gen.generateCityName( townPlace() );
 
 		for (patch in patches)
 			if (patch.ward != null)
-				patch.ward.name = gen.generateWardName( patch.ward );
+				patch.ward.name = gen.generateWardName( patch.ward, wardPlace( patch ) );
 
 		var castleGates = citadel != null ? cast( citadel.ward, Castle ).wall.gates : [];
 		gateNames = [for (gate in gates)
-			gen.generateGateName( gate, center, castleGates.contains( gate ) )
+			gen.generateGateName( gate, center, castleGates.contains( gate ), pointPlace( gate ) )
 		];
 
-		arteryNames = [for (_ in arteries)
-			gen.generateStreetName()
+		arteryNames = [for (a in arteries)
+			gen.generateStreetName( streetPlace( a ) )
 		];
 	}
 

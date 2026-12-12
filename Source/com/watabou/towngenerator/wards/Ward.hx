@@ -9,6 +9,7 @@ import com.watabou.utils.Random;
 import com.watabou.towngenerator.building.Building;
 import com.watabou.towngenerator.building.Cutter;
 import com.watabou.towngenerator.building.HeroStructure;
+import com.watabou.towngenerator.building.TownAudit;
 import com.watabou.towngenerator.building.Patch;
 import com.watabou.towngenerator.building.Model;
 
@@ -81,6 +82,8 @@ class Ward {
 		for (lot in geometry) {
 			var tier = computeHeightTier( lot );
 			var b = Building.fromLot( lot, tier, courtyardProb, uProb, lProb );
+			// No house stands under a tower, across a wall, in a street or on a bridge
+			if (!clearsFortifications( model, b.shape ) || !clearsWays( model, b.shape )) continue;
 			var overlaps = false;
 			for (prev in buildings) {
 				if (polysOverlap( b.shape, prev.shape, 0.1 )) {
@@ -249,13 +252,17 @@ class Ward {
 		while (heroStructures.length < target && specIdx < specs.length) {
 			var spec = specs[specIdx++];
 			var chosen:Null<Polygon> = null;
+			var need = HeroStructure.siteNeeds( spec.name );
 			var ang = angle + (Random.bool( 0.35 ) ? Math.PI * 0.5 : 0.0);
 
 			for (anchor in anchors) {
 				var cand = Polygon.rect( spec.w, spec.h );
 				cand.rotate( ang );
 				cand.offset( anchor );
-				if (!rectFitsPoly( block, cand ) || !polyClearsRiver( model, cand ) || !polyClearsTowers( model, cand ))
+				if (!rectFitsPoly( block, cand ) || !polyClearsRiver( model, cand ) || !polyClearsTowers( model, cand ) || !clearsFortifications( model, cand ) || !clearsWays( model, cand ))
+					continue;
+				// a watermill needs its river, a lighthouse its sea
+				if (need != null && !model.siteHas( need, cand ))
 					continue;
 
 				var hits = false;
@@ -274,7 +281,7 @@ class Ward {
 			// Compact scaled fallback if full spec size didn't fit
 			if (chosen == null) {
 				var cand = fitRectInPoly( block, ang, spec.w, spec.h, spec.w * 0.62, spec.h * 0.62, null, model );
-				if (cand != null) {
+				if (cand != null && (need == null || model.siteHas( need, cand )) && clearsFortifications( model, cand ) && clearsWays( model, cand )) {
 					var hits = false;
 					for (pb in placedBounds)
 						if (polysOverlap( cand, pb, 0.65 )) { hits = true; break; }
@@ -427,6 +434,33 @@ class Ward {
 			if (cw != null && !clearsList( cw.towers, 2.9 ))
 				return false;
 		}
+		return true;
+	}
+
+	// Whether a footprint keeps off every standing wall and tower as they are drawn
+	public static function clearsFortifications( model:Model, poly:Polygon ):Bool {
+		if (model == null || poly == null || poly.length < 3) return true;
+		for (w in TownAudit.allWalls( model )) {
+			var len = w.wall.shape.length;
+			for (i in 0...len) if (w.wall.segments[i])
+				if (TownAudit.polySegDist( poly, w.wall.shape[i], w.wall.shape[(i + 1) % len] ) < w.half + 0.15)
+					return false;
+			for (t in TownAudit.towersOf( model, w ))
+				if (TownAudit.polyPointDist( poly, t.p ) < t.r + 0.15)
+					return false;
+		}
+		return true;
+	}
+
+	// Whether a footprint keeps off the streets and the bridge decks
+	public static function clearsWays( model:Model, poly:Polygon, margin:Float=0.15 ):Bool {
+		if (model == null || poly == null || poly.length < 3) return true;
+		if (model.arteries != null)
+			for (art in model.arteries) for (k in 0...art.length - 1)
+				if (TownAudit.polySegDist( poly, art[k], art[k + 1] ) < TownAudit.ROAD_HALF - margin) return false;
+		if (model.bridges != null)
+			for (br in model.bridges) for (k in 0...br.path.length - 1)
+				if (TownAudit.polySegDist( poly, br.path[k], br.path[k + 1] ) < br.width / 2 - margin) return false;
 		return true;
 	}
 

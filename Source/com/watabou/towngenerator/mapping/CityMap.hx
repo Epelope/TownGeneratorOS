@@ -449,6 +449,15 @@ class CityMap extends Sprite {
 		if (model.citadel != null)
 			drawWall( walls.graphics, cast( model.citadel.ward, Castle).wall, true );
 
+		if (com.watabou.towngenerator.StateManager.showAudit && model.audit != null) {
+			var marks = new Shape();
+			addChild( marks );
+			for (v in model.audit) {
+				marks.graphics.lineStyle( 0.6, 0xff0000, 0.9 );
+				marks.graphics.drawCircle( v.x, v.y, 3.0 );
+			}
+		}
+
 		labelsLayer = new Sprite();
 		labelsLayer.mouseEnabled = false;
 		labelsLayer.mouseChildren = false;
@@ -1082,7 +1091,7 @@ class CityMap extends Sprite {
 		drawWaterGates( g, wall, Model.instance, 1.0 );
 
 		for (gate in wall.gates)
-			drawGate( g, wall.shape, gate, large );
+			drawGate( g, wall, gate, large );
 
 		for (t in wall.towers) {
 			var isCorner = wall.shape.contains( t );
@@ -1124,14 +1133,11 @@ class CityMap extends Sprite {
 
 		// Twin-towered gatehouses along inner wall
 		for (gate in wall.gates) {
-			var prevPt = wall.shape.prev( gate );
-			var nextPt = wall.shape.next( gate );
-			var dPrev = prevPt.subtract( gate );
-			var dNext = nextPt.subtract( gate );
-			var tR = Brush.THICK_STROKE * 0.85;
-			var dist = Ward.MAIN_STREET * 0.58 + tR * 0.38;
-			var p1 = dPrev.length > 0.001 ? gate.add( dPrev.norm( Math.min( dist, dPrev.length * 0.42 ) ) ) : gate;
-			var p2 = dNext.length > 0.001 ? gate.add( dNext.norm( Math.min( dist, dNext.length * 0.42 ) ) ) : gate;
+			var tR = com.watabou.towngenerator.building.TownAudit.gatehouseR( "inner" );
+			// the model's gatehouse towers, set wide enough for the street to pass between them
+			var gt = com.watabou.towngenerator.building.TownAudit.gatehouseTowers( Model.instance, wall, gate, tR );
+			var p1 = gt[0] != null ? gt[0] : gate;
+			var p2 = gt[1] != null ? gt[1] : gate;
 
 			g.lineStyle( Brush.THICK_STROKE * 0.85, palette.dark, 0.92, false, null, CapsStyle.ROUND, JointStyle.ROUND );
 			g.moveToPoint( p1 );
@@ -1142,8 +1148,8 @@ class CityMap extends Sprite {
 			g.lineToPoint( gate );
 			g.lineToPoint( p2 );
 
-			drawTower( g, p1, tR, palette.light, 0.92, true );
-			drawTower( g, p2, tR, palette.light, 0.92, true );
+			if (gt[0] != null) drawTower( g, p1, tR, palette.light, 0.92, true );
+			if (gt[1] != null) drawTower( g, p2, tR, palette.light, 0.92, true );
 		}
 
 		for (t in wall.towers) {
@@ -1153,8 +1159,8 @@ class CityMap extends Sprite {
 	}
 
 	// River gates are wall stretches the model found spanning the river; towers stand on the banks
-	public static function computeWaterGates( wall:CurtainWall, model:Model ):Array<{hit:Point, t1:Point, t2:Point, rDir:Point, rPerp:Point, halfRiv:Float}> {
-		var gates:Array<{hit:Point, t1:Point, t2:Point, rDir:Point, rPerp:Point, halfRiv:Float}> = [];
+	public static function computeWaterGates( wall:CurtainWall, model:Model ):Array<{hit:Point, t1:Point, t2:Point, rDir:Point, rPerp:Point, halfRiv:Float, tower1:Bool, tower2:Bool}> {
+		var gates:Array<{hit:Point, t1:Point, t2:Point, rDir:Point, rPerp:Point, halfRiv:Float, tower1:Bool, tower2:Bool}> = [];
 		if (wall == null || model == null || model.waterGates == null) return gates;
 		for (wg in model.waterGates) {
 			if (wg.wall != wall || !wg.standing) continue;
@@ -1163,7 +1169,7 @@ class CityMap extends Sprite {
 			if (half < 1e-4) continue;
 			rPerp.normalize( 1.0 );
 			gates.push( {hit: GeomUtils.interpolate( wg.a, wg.b, 0.5 ), t1: wg.a, t2: wg.b,
-				rDir: new Point( -rPerp.y, rPerp.x ), rPerp: rPerp, halfRiv: half} );
+				rDir: new Point( -rPerp.y, rPerp.x ), rPerp: rPerp, halfRiv: half, tower1: wg.towerA, tower2: wg.towerB} );
 		}
 		return gates;
 	}
@@ -1183,8 +1189,9 @@ class CityMap extends Sprite {
 			g.moveToPoint( wg.hit.add( wg.rDir.scale( 0.45 ) ).add( wg.rPerp.scale( wg.halfRiv * 0.7 ) ) );
 			g.lineToPoint( wg.hit.add( wg.rDir.scale( 0.45 ) ).subtract( wg.rPerp.scale( wg.halfRiv * 0.7 ) ) );
 
-			drawTower( g, wg.t1, towerR, palette.medium, 1.0, true );
-			drawTower( g, wg.t2, towerR, palette.medium, 1.0, true );
+			// one tower per bank: where another wall's river gate already has one, it serves both
+			if (wg.tower1) drawTower( g, wg.t1, towerR, palette.medium, 1.0, true );
+			if (wg.tower2) drawTower( g, wg.t2, towerR, palette.medium, 1.0, true );
 		}
 	}
 
@@ -1217,17 +1224,13 @@ class CityMap extends Sprite {
 		g.endFill();
 	}
 
-	private function drawGate( g:Graphics, wall:Polygon, gate:Point, large:Bool ) {
-		var prevPt = wall.prev( gate );
-		var nextPt = wall.next( gate );
-		var dPrev = prevPt.subtract( gate );
-		var dNext = nextPt.subtract( gate );
-
-		// Twin flanking round stone gatehouse bastions straddling the road gap
-		var towerR = Brush.THICK_STROKE * (large ? 1.35 : 1.05);
-		var dist = Ward.MAIN_STREET * 0.65 + towerR * 0.4;
-		var p1 = dPrev.length > 0.001 ? gate.add( dPrev.norm( Math.min( dist, dPrev.length * 0.42 ) ) ) : gate;
-		var p2 = dNext.length > 0.001 ? gate.add( dNext.norm( Math.min( dist, dNext.length * 0.42 ) ) ) : gate;
+	private function drawGate( g:Graphics, cw:CurtainWall, gate:Point, large:Bool ) {
+		// Twin flanking round stone gatehouse bastions straddling the road, placed by the model
+		// so the streets through the gate pass between them
+		var towerR = com.watabou.towngenerator.building.TownAudit.gatehouseR( large ? "castle" : "outer" );
+		var gt = com.watabou.towngenerator.building.TownAudit.gatehouseTowers( Model.instance, cw, gate, towerR );
+		var p1 = gt[0] != null ? gt[0] : gate;
+		var p2 = gt[1] != null ? gt[1] : gate;
 
 		// Stone gatehouse arch/lintel + recessed dark portcullis slot bridging the road
 		g.lineStyle( Brush.THICK_STROKE * 1.15, palette.dark, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
@@ -1246,8 +1249,8 @@ class CityMap extends Sprite {
 		g.drawCircle( gate.x, gate.y, Brush.THICK_STROKE * 0.42 );
 		g.endFill();
 
-		drawTower( g, p1, towerR, palette.medium, 1.0, true );
-		drawTower( g, p2, towerR, palette.medium, 1.0, true );
+		if (gt[0] != null) drawTower( g, p1, towerR, palette.medium, 1.0, true );
+		if (gt[1] != null) drawTower( g, p2, towerR, palette.medium, 1.0, true );
 	}
 
 	private function drawBuilding( g:Graphics, blocks:Array<Polygon>, fill:Int, line:Int, thickness:Float ):Void {
@@ -1796,28 +1799,89 @@ class CityMap extends Sprite {
 
 	// A round stone lighthouse on a rock, with its beam's glow
 	private function drawLighthouse( g:Graphics, p:Point ):Void {
+		// A medieval light, seen from above: an eight-sided stone tower on a rocky point, a
+		// crenellated parapet round its flat roof, an iron fire basket burning in the middle,
+		// and the keeper's cottage tucked against it on the landward side
+		var m = Model.instance;
+		var sea = m != null ? m.coastAngle : 0.0;
+		var u = new Point( Math.cos( sea ), Math.sin( sea ) );
+		var n = new Point( -u.y, u.x );
+
+		// rocks the tower stands on, spilling a little into the surf
+		brush.setColor( g, blendColor( palette.medium, 0x5c5750, 0.45 ), palette.dark, Brush.THIN_STROKE );
+		var rocks = [{d: 0.0, s: 0.0, r: 3.0}, {d: 2.2, s: -1.6, r: 1.1}, {d: 2.6, s: 1.2, r: 0.8}, {d: 1.2, s: 2.4, r: 0.7}];
+		for (rk in rocks) {
+			var c = p.add( u.scale( rk.d ) ).add( n.scale( rk.s ) );
+			var k = 7;
+			for (i in 0...k + 1) {
+				var ang = i / k * Math.PI * 2 + rk.d;
+				var rr = rk.r * (0.82 + ((i * 37 + Std.int( rk.d * 10 )) % 5) * 0.06);
+				if (i == 0) g.moveTo( c.x + Math.cos( ang ) * rr, c.y + Math.sin( ang ) * rr )
+				else g.lineTo( c.x + Math.cos( ang ) * rr, c.y + Math.sin( ang ) * rr );
+			}
+			g.endFill();
+		}
+
+		// keeper's cottage, on the landward side
+		var cot = Polygon.rect( 2.9, 1.8 );
+		cot.rotate( sea + Math.PI / 2 );
+		cot.offset( p.subtract( u.scale( 2.9 ) ) );
+		drawBuilding( g, [cot], palette.light, palette.dark, Brush.NORMAL_STROKE );
+
+		// the tower: an octagon of dressed stone with its shadow
+		inline function oct( c:Point, r:Float ) {
+			for (i in 0...9) {
+				var ang = sea + Math.PI / 8 + i * Math.PI / 4;
+				if (i == 0) g.moveTo( c.x + Math.cos( ang ) * r, c.y + Math.sin( ang ) * r )
+				else g.lineTo( c.x + Math.cos( ang ) * r, c.y + Math.sin( ang ) * r );
+			}
+		}
 		brush.noStroke( g );
-		g.beginFill( 0xfff2b0, 0.22 );
-		g.drawCircle( p.x, p.y, 4.2 );
+		g.beginFill( 0x000000, 0.25 );
+		oct( new Point( p.x + 0.6, p.y + 0.6 ), 2.0 );
 		g.endFill();
-		g.beginFill( 0xfff2b0, 0.3 );
-		g.drawCircle( p.x, p.y, 2.6 );
+		g.lineStyle( Brush.NORMAL_STROKE * 1.4, palette.dark );
+		g.beginFill( palette.medium );
+		oct( p, 2.0 );
 		g.endFill();
-		brush.setColor( g, 0x8a8478, palette.dark, Brush.THIN_STROKE );
+		// merlons round the parapet
+		brush.setColor( g, blendColor( palette.medium, 0xffffff, 0.25 ), palette.dark, Brush.THIN_STROKE );
+		for (i in 0...8) {
+			var ang = sea + i * Math.PI / 4;
+			var c = p.add( new Point( Math.cos( ang ) * 1.65, Math.sin( ang ) * 1.65 ) );
+			var mer = Polygon.rect( 0.55, 0.42 );
+			mer.rotate( ang );
+			mer.offset( c );
+			g.drawPolygon( mer );
+		}
+		g.endFill();
+		// flat stone roof inside the parapet
+		g.lineStyle( Brush.THIN_STROKE, palette.dark, 0.6 );
+		g.beginFill( blendColor( palette.medium, 0x3e3a36, 0.35 ) );
+		oct( p, 1.25 );
+		g.endFill();
+
+		// the fire: a soft glow, the iron basket, and the flames
+		brush.noStroke( g );
+		g.beginFill( 0xffb347, 0.18 );
+		g.drawCircle( p.x, p.y, 3.2 );
+		g.endFill();
+		g.beginFill( 0xffb347, 0.25 );
 		g.drawCircle( p.x, p.y, 1.9 );
 		g.endFill();
-		brush.setShadow( g, 0.25 );
-		g.drawCircle( p.x + 0.45, p.y + 0.45, 1.15 );
-		g.endFill();
-		brush.setColor( g, 0xe8e0cc, palette.dark, Brush.NORMAL_STROKE );
-		g.drawCircle( p.x, p.y, 1.15 );
-		g.endFill();
-		brush.setColor( g, 0xb5452e, palette.dark, Brush.THIN_STROKE );
-		g.drawCircle( p.x, p.y, 0.62 );
+		g.lineStyle( Brush.THIN_STROKE, 0x2a2622 );
+		g.beginFill( 0x3a332c );
+		g.drawCircle( p.x, p.y, 0.72 );
 		g.endFill();
 		brush.noStroke( g );
-		g.beginFill( 0xffe27a, 1.0 );
-		g.drawCircle( p.x, p.y, 0.28 );
+		g.beginFill( 0xe0562a );
+		g.drawCircle( p.x, p.y, 0.55 );
+		g.endFill();
+		g.beginFill( 0xffc94a );
+		g.drawCircle( p.x - 0.08, p.y - 0.08, 0.32 );
+		g.endFill();
+		g.beginFill( 0xfff3b0 );
+		g.drawCircle( p.x - 0.12, p.y - 0.12, 0.13 );
 		g.endFill();
 	}
 

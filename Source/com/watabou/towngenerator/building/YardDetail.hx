@@ -51,6 +51,11 @@ class YardDetail {
 
 	private static function isClearPoint( pt:Point, block:Polygon, occupied:Array<Polygon>, model:Model, pad:Float=0.4 ):Bool {
 		if (!Building.pointInPolygon( pt, block )) return false;
+		if (model != null && model.lighthouse != null && Point.distance( pt, model.lighthouse ) < 6.0) return false;
+		// a smoothed street can cut across a block's corner
+		if (model != null && model.arteries != null)
+			for (art in model.arteries) for (k in 0...art.length - 1)
+				if (Ward.pointToSegmentDist( pt, art[k], art[k + 1] ) < TownAudit.ROAD_HALF + 0.6) return false;
 		if (model != null && model.river != null && model.river.length >= 2) {
 			if (model.distToRiver( pt ) < model.riverWidth * 0.55 + 0.9)
 				return false;
@@ -70,6 +75,7 @@ class YardDetail {
 		if (!Ward.rectFitsPoly( block, poly )) return false;
 		if (!Ward.polyClearsRiver( model, poly )) return false;
 		if (!Ward.polyClearsTowers( model, poly )) return false;
+		if (!Ward.clearsWays( model, poly, -0.3 )) return false;
 		for (op in occupied)
 			if (Ward.polysOverlap( poly, op, pad ))
 				return false;
@@ -95,7 +101,7 @@ class YardDetail {
 
 		// Outer non-city countryside patches (plain Ward or empty Farm)
 		if (!patch.withinCity && (Type.getClass( ward ) == Ward || Std.isOfType( ward, Farm ))) {
-			generateCountryside( model, patch.shape, yd );
+			generateCountryside( model, patch.shape, yd, collectOccupied( ward ) );
 			return yd;
 		}
 
@@ -329,7 +335,7 @@ class YardDetail {
 		return yd;
 	}
 
-	private static function generateCountryside( model:Model, shape:Polygon, yd:YardDetail ):Void {
+	private static function generateCountryside( model:Model, shape:Polygon, yd:YardDetail, ?occupied:Array<Polygon> ):Void {
 		var area = Math.abs( shape.square );
 		if (area < 40.0) return;
 
@@ -340,14 +346,20 @@ class YardDetail {
 			if (!Building.pointInPolygon( pt, shape )) return false;
 			if (model.river != null && model.river.length >= 2 && model.distToRiver( pt ) < model.riverWidth + 3.0) return false;
 			if (model.border != null && Building.pointInPolygon( pt, model.border.shape )) return false;
-			if (model.roads != null) {
-				for (rd in model.roads) {
+			// keep off every road and street, and out of the farm's own house and barns
+			if (model.arteries != null) {
+				for (rd in model.arteries) {
 					for (i in 0...(rd.length - 1)) {
 						if (Ward.pointToSegmentDist( pt, rd[i], rd[i + 1] ) < 3.5)
 							return false;
 					}
 				}
 			}
+			// the ground around a lighthouse is bare rock
+			if (model.lighthouse != null && Point.distance( pt, model.lighthouse ) < 6.0) return false;
+			if (occupied != null)
+				for (op in occupied)
+					if (Building.pointInPolygon( pt, op ) || op.distance( pt ) < 2.4) return false;
 			return true;
 		}
 

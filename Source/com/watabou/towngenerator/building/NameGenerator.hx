@@ -54,10 +54,7 @@ class NameGenerator {
 		"Street", "Way", "Road", "Lane", "Row", "Causeway", "Avenue", "Walk"
 	];
 
-	private static var COMPASS_DIRS:Array<String> = [
-		"East", "Southeast", "South", "Southwest",
-		"West", "Northwest", "North", "Northeast"
-	];
+	private static var COMPASS_DIRS:Array<String> = PlaceWords.COMPASS;
 
 	private static var GATE_PREFIXES:Array<String> = [
 		"Old", "High", "Great", "Iron", "Stone", "New", "Lower", "Upper"
@@ -94,17 +91,34 @@ class NameGenerator {
 		return s.charAt( 0 ).toUpperCase() + s.substr( 1 );
 	}
 
-	public function generateCityName():String {
-		return generateFromChain( cityChain, 5, 14 );
+	// Names say where things are ("-port", "-bridge", "Hill", "Riverside"...), so every name is
+	// drawn until one fits the place it is for (see PlaceWords)
+	public function generateCityName( ?ctx:PlaceWords.PlaceContext ):String {
+		var name = generateFromChain( cityChain, 5, 14 );
+		for (_ in 0...60) {
+			if (ctx == null || PlaceWords.misfit( name, ctx ) == null) return name;
+			name = generateFromChain( cityChain, 5, 14 );
+		}
+		return "Alden";
 	}
 
-	public function generateWardName( ward:Ward ):String {
+	// A root word that says nothing the place contradicts ("River" inland, "High" on flat ground)
+	private function fittingRoot( ctx:PlaceWords.PlaceContext, minLen:Int, maxLen:Int ):String {
+		var root = generateFromChain( rootChain, minLen, maxLen );
+		for (_ in 0...40) {
+			if (ctx == null || PlaceWords.misfit( root, ctx ) == null) return root;
+			root = generateFromChain( rootChain, minLen, maxLen );
+		}
+		return "Alder";
+	}
+
+	public function generateWardName( ward:Ward, ?ctx:PlaceWords.PlaceContext ):String {
 		if (ward == null || ward.getLabel() == null)
 			return null;
 
 		var cls = Type.getClass( ward );
 		for (_ in 0...30) {
-			var candidate = buildWardCandidate( cls );
+			var candidate = buildWardCandidate( cls, ctx );
 			if (!usedWardNames.exists( candidate )) {
 				usedWardNames[candidate] = true;
 				return candidate;
@@ -112,7 +126,7 @@ class NameGenerator {
 		}
 
 		// Guaranteed unique fallback
-		var base = buildWardCandidate( cls );
+		var base = buildWardCandidate( cls, ctx );
 		var idx = 2;
 		while (usedWardNames.exists( base + " " + idx ))
 			idx++;
@@ -121,53 +135,59 @@ class NameGenerator {
 		return finalName;
 	}
 
-	private function buildWardCandidate( cls:Class<Ward> ):String {
-		var root = generateFromChain( rootChain, 4, 10 );
+	private function buildWardCandidate( cls:Class<Ward>, ctx:PlaceWords.PlaceContext ):String {
+		var root = fittingRoot( ctx, 4, 10 );
+		var options = wardOptions( cls, root );
+		var fitting = ctx == null ? options : options.filter( function( n ) return PlaceWords.misfit( n, ctx ) == null );
+		return fitting.length > 0 ? fitting.random() : root + " Ward";
+	}
+
+	private function wardOptions( cls:Class<Ward>, root:String ):Array<String> {
 		return switch (cls) {
 			case Castle:
-				[root + " Keep", root + " Citadel", "The " + root + " Hold", "High Bastion", "Crown Keep"].random();
+				[root + " Keep", root + " Citadel", "The " + root + " Hold", "High Bastion", "Crown Keep"];
 			case Cathedral:
-				["St. " + root + "'s", root + " Abbey", "Temple Quarter", "Sacred Close", root + " Sanctum"].random();
+				["St. " + root + "'s", root + " Abbey", "Temple Quarter", "Sacred Close", root + " Sanctum"];
 			case Market:
-				[root + " Market", "Grand Bazaar", "Old Exchange", root + " Square", "Mercer's Plaza"].random();
+				[root + " Market", "Grand Bazaar", "Old Exchange", root + " Square", "Mercer's Plaza"];
 			case CraftsmenWard:
-				[root + " Guilds", "Smithy Row", root + " Foundry", "Tanner's End", "Artisan's Reach", "Cooper's Ward"].random();
+				[root + " Guilds", "Smithy Row", root + " Foundry", "Wright's End", "Artisan's Reach", "Cooper's Ward"];
 			case MerchantWard:
-				[root + " Row", "Merchant's Quarter", "Coin Ward", root + " Arcade", "Gilded Way"].random();
+				[root + " Row", "Merchant's Quarter", "Coin Ward", root + " Arcade", "Gilded Way"];
 			case PatriciateWard:
-				[root + " Heights", "Noble's Rise", "Crown Hill", root + " Terrace", "Manor Ward"].random();
+				[root + " Heights", "Noble's Rise", "Crown Hill", root + " Terrace", "Manor Ward", root + " Gardens", "Lords' Close"];
 			case AdministrationWard:
-				["Chancery", "Townhall Ward", "Bailiff's Square", root + " Hall", "Civic Quarter"].random();
+				["Chancery", "Townhall Ward", "Bailiff's Square", root + " Hall", "Civic Quarter"];
 			case MilitaryWard:
-				["Garrison Ward", root + " Barracks", "Watchman's Post", "Armory Quarter", "Shieldwall"].random();
+				["Garrison Ward", root + " Barracks", "Watchman's Post", "Armory Quarter", "Shieldwall"];
 			case GateWard:
-				[root + " Gatehouse", "Watchgate", "Tollway", "Traveler's Rest", root + " Post"].random();
+				[root + " Gatehouse", "Watchgate", "Tollway", "Traveler's Rest", root + " Post"];
 			case Slum:
-				["Mudflat", "Rat's Alley", "Ashpit", "Sootward", root + " Bottom", "The Rookery", "Shantytown"].random();
+				["Mudflat", "Rat's Alley", "Ashpit", "Sootward", root + " Bottom", "The Rookery", "Shantytown", "The Warrens"];
 			case Park:
-				[root + " Grove", "King's Park", root + " Commons", "Willow Green", root + " Meadow"].random();
+				[root + " Grove", "King's Park", root + " Commons", "Willow Green", root + " Meadow"];
 			case Farm:
-				[root + "fields", root + "croft", "Barley Downs", "Wheatridge", "Millfields"].random();
+				[root + "fields", root + "croft", "Barley Downs", "Wheatridge", "Millfields", "Barleycroft", "Wheatfields", root + " Farm"];
 			case TanneryWard:
-				["Tanneries", "Dyers' Row", "Fullers' End", "Leatherworks", root + " Vats"].random();
+				["Tanneries", "Dyers' Row", "Fullers' End", "Leatherworks", root + " Vats"];
 			case MonasteryWard:
-				["St. " + root + " Abbey", "Abbey Hospital", "Greyfriars", root + " Cloister", "Spital Ward"].random();
+				["St. " + root + " Abbey", "Abbey Hospital", "Greyfriars", root + " Cloister", "Spital Ward"];
 			case GranaryWard:
-				["Grain Hall", root + " Granary", "Cornhouse", "Tithe Barns"].random();
+				["Grain Hall", root + " Granary", "Cornhouse", "Tithe Barns"];
 			case UniversityWard:
-				["The Academy", "Collegium", root + " College", "Scholars' Quad", "Lyceum"].random();
+				["The Academy", "Collegium", root + " College", "Scholars' Quad", "Lyceum"];
 			case ArenaWard:
-				["The Arena", "Amphitheater", "Tourney Field", root + " Ring", "Grand Circus"].random();
+				["The Arena", "Amphitheater", "Tourney Field", root + " Ring", "Grand Circus"];
 			case ArmoryHill:
-				[root + " Arsenal", "Armory Hill", root + " Fort", "Powder Hill", root + " Redoubt"].random();
+				[root + " Arsenal", "Armory Hill", root + " Fort", "Powder Hill", root + " Redoubt"];
 			case HarborWard:
-				[root + " Harbor", root + " Quays", "Old Docks", "Port Ward", root + " Anchorage"].random();
+				[root + " Harbor", root + " Quays", "Old Docks", "Port Ward", root + " Anchorage"];
 			default:
-				root + " Ward";
+				[root + " Ward"];
 		};
 	}
 
-	public function generateGateName( gate:Point, center:Point, isCastleGate:Bool ):String {
+	public function generateGateName( gate:Point, center:Point, isCastleGate:Bool, ?ctx:PlaceWords.PlaceContext ):String {
 		if (isCastleGate) {
 			var castleNames = ["Castle Gate", "Citadel Gate", "Keep Gate", "Inner Gate", "Postern Gate"];
 			for (n in castleNames) {
@@ -199,7 +219,7 @@ class NameGenerator {
 			}
 		}
 
-		var root = generateFromChain( rootChain, 4, 9 );
+		var root = fittingRoot( ctx, 4, 9 );
 		var named = root + " Gate";
 		var idx = 2;
 		while (usedGateNames.exists( named )) {
@@ -210,17 +230,19 @@ class NameGenerator {
 		return named;
 	}
 
-	public function generateStreetName():String {
+	public function generateStreetName( ?ctx:PlaceWords.PlaceContext ):String {
+		// A causeway carries a street over water or wet ground
+		var suffixes = ctx != null && (ctx.river || ctx.sea) ? STREET_SUFFIXES : STREET_SUFFIXES.filter( function( s ) return s != "Causeway" );
 		for (_ in 0...30) {
-			var root = generateFromChain( rootChain, 4, 10 );
-			var suffix = STREET_SUFFIXES.random();
+			var root = fittingRoot( ctx, 4, 10 );
+			var suffix = suffixes.random();
 			var candidate = root + " " + suffix;
-			if (!usedStreetNames.exists( candidate )) {
+			if (!usedStreetNames.exists( candidate ) && (ctx == null || PlaceWords.misfit( candidate, ctx ) == null)) {
 				usedStreetNames[candidate] = true;
 				return candidate;
 			}
 		}
-		var fallback = generateFromChain( rootChain, 4, 8 ) + " " + STREET_SUFFIXES.random();
+		var fallback = fittingRoot( ctx, 4, 8 ) + " " + suffixes.random();
 		var idx = 2;
 		while (usedStreetNames.exists( fallback + " " + idx ))
 			idx++;

@@ -101,12 +101,15 @@ class TanneryWard extends Ward {
 		if (!patch.withinCity)
 			return Math.POSITIVE_INFINITY;
 
-		// Prefer downstream end of the river (polluting trades restricted downstream)
-		if (model.river != null && model.river.length >= 2) {
-			var downstream = model.river[model.river.length - 1];
-			var dMouth = patch.shape.distance( downstream );
-			var dRiver = model.distToRiver( patch.shape.center );
-			return dRiver < 22.0 ? dMouth : dMouth + 50.0;
+		// Tanners need running water: beside the river (downstream, where their filth does least harm)
+		// or the shore. A town with water but no free site on it gets no tannery.
+		if (model.hasWater()) {
+			var c = patch.shape.centroid;
+			var d = model.distToWater( c );
+			if (d > 20.0)
+				return Math.POSITIVE_INFINITY;
+			var down = (model.river != null && model.river.length >= 2) ? Point.distance( c, model.river[model.river.length - 1] ) : 0.0;
+			return d * 2 + down * 0.3;
 		}
 
 		// Fallback: outer edge of city walls
