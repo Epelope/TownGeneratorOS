@@ -5,5 +5,4 @@
 -lib lime
 -lib msignal
 -main TownExport
--D js-es=6
 -js tools/export/bin/towngen-core.js

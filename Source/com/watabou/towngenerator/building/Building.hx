@@ -18,12 +18,15 @@ class Building {
 	public var hips			: Array<Segment>;
 	public var heightTier	: Int;
 	public var roofTint		: Int;
+	// Footprint type chosen in fromLot: rect, courtyard, u, t, octagon, annex, l
+	public var kind			: String;
 
 	public function new( shape:Polygon, heightTier:Int=1, ?courtyard:Polygon, roofTint:Int=0 ) {
 		this.shape		= shape;
 		this.heightTier	= heightTier;
 		this.courtyard	= courtyard;
 		this.roofTint	= roofTint;
+		this.kind		= "rect";
 		this.ridges		= [];
 		this.hips		= [];
 	}
@@ -47,31 +50,37 @@ class Building {
 		// Hollow courtyard footprint for large, compact lots
 		if (area >= 24 && comp >= 0.46 && Random.bool( courtyardProb )) {
 			b = tryCourtyard( lot, heightTier );
+			if (b != null) b.kind = "courtyard";
 		}
 
 		// U-shaped footprint for medium-large 4-sided lots
 		if (b == null && lot.length == 4 && area >= 13 && comp >= 0.38 && Random.bool( uProb )) {
 			b = tryUShape( lot, heightTier );
+			if (b != null) b.kind = "u";
 		}
 
 		// T-shaped footprint for medium 4-sided lots
 		if (b == null && lot.length == 4 && area >= 11 && comp >= 0.38 && Random.bool( Math.max( uProb, lProb * 0.85 ) )) {
 			b = tryTShape( lot, heightTier );
+			if (b != null) b.kind = "t";
 		}
 
 		// Inscribed octagonal / rotunda footprint for compact 4-sided lots
 		if (b == null && lot.length == 4 && area >= 10 && comp >= 0.65 && Random.bool( Math.min( 0.25, (uProb + lProb) * 0.4 ) )) {
 			b = tryOctagon( lot, heightTier );
+			if (b != null) b.kind = "octagon";
 		}
 
 		// Stepped annex footprint (main hall + offset wing)
 		if (b == null && lot.length == 4 && area >= 10 && comp >= 0.35 && Random.bool( lProb * 0.75 )) {
 			b = trySteppedAnnex( lot, heightTier );
+			if (b != null) b.kind = "annex";
 		}
 
 		// L-shaped footprint for medium 4-sided lots
 		if (b == null && lot.length == 4 && area >= 7.5 && comp >= 0.34 && Random.bool( lProb )) {
 			b = tryLShape( lot, heightTier );
+			if (b != null) b.kind = "l";
 		}
 
 		if (b == null)

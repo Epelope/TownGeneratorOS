@@ -1,24 +1,30 @@
 import openfl.geom.Point;
 
 import com.watabou.geom.Polygon;
+import com.watabou.geom.Segment;
 import com.watabou.towngenerator.building.Model;
+import com.watabou.towngenerator.building.Building;
 import com.watabou.towngenerator.building.CurtainWall;
 import com.watabou.towngenerator.building.HeroStructure;
 import com.watabou.towngenerator.mapping.Brush;
+import com.watabou.towngenerator.mapping.CityMap;
 import com.watabou.towngenerator.wards.*;
 
 /**
- * Headless town exporter for map pipelines.
+ * Headless town exporter.
  *
- * Builds a town with the same generator as the web app and writes it as GeoJSON in the layout of
- * Watabou's "Export as JSON" (feature ids: values, earth, roads, walls, rivers, planks, buildings,
- * prisms, squares, greens, fields, trees, districts, water), so tools written for that format can
- * read it unchanged. Extra collections (piers, landmarks, gates, towers) carry the features this
- * fork adds; readers that do not know them can ignore them.
+ * Builds a town with the same generator as the web app and writes everything it made as GeoJSON:
+ * every building with its district, footprint type, height, roof, courtyard and roof lines; every
+ * landmark with its name and parts; districts with their names; labels (city, districts, gates,
+ * streets, landmarks); walls with towers, gates and demolished stretches; yard details; and the
+ * coast, ships and river water-gates the map draws.
  *
- * Coordinates: town centre at (0,0), y points north (GeoJSON convention), units scaled so a main
- * street is 8 wide, matching Watabou's export. No place names are written: districts carry only
- * their type (Market, Harbor, ...).
+ * The file also keeps the collections of Watabou's "Export as JSON" (values, earth, roads, walls,
+ * rivers, planks, buildings, prisms, squares, greens, fields, trees, districts, water) with the same
+ * ids, so tools written for that format still read it. Those are a summary; the full data is in the
+ * other collections (see tools/export/README.md).
+ *
+ * Coordinates: town centre at (0,0), y points north, units scaled so a main street is 8 wide.
  *
  * Usage (node):
  *   node towngen-export.js --size 16 --seed 1037 --citadel 0 --plaza 1 --walls 1 --inner_wall 0 \
@@ -27,9 +33,23 @@ import com.watabou.towngenerator.wards.*;
  */
 class TownExport {
 
-	static inline var VERSION = "1.0.0";
+	static inline var VERSION = "2.0.0";
 	// Model units -> export units. Ward.MAIN_STREET (2.0) becomes 8, like Watabou's roadWidth.
 	static inline var S = 4.0;
+
+	static var ROOF = ["plain", "terracotta", "timber", "slate"];
+	// Yard detail types, named as the map colours them (CityMap.drawYardDetail); anything else is drawn
+	// in the map's fallback colour, named here as that fallback.
+	static function yardPolyRole( r:Int ):String return switch (r) {
+		case 0: "stone"; case 1: "foliage"; case 2: "water"; case 3: "timber"; case 4: "canvas"; default: "dark";
+	};
+	static function yardLineRole( r:Int ):String return switch (r) {
+		case 0: "dark"; case 1: "stone"; case 2: "foliage"; default: "timber";
+	};
+	static function yardDotRole( r:Int ):String return switch (r) {
+		case 0: "dark"; case 1: "foliage"; case 2: "water"; case 3: "timber"; case 4: "canvas";
+		case 6: "foliage_dark"; case 7: "foliage_dry"; default: "shadow";
+	};
 
 	public static function main() {
 		var args:Array<String> = js.Syntax.code("process.argv.slice(2)");
@@ -99,6 +119,8 @@ class TownExport {
 		return num( job, key, 0 ) != 0;
 	}
 
+	static function wardType( w:Ward ):String return Type.getClassName( Type.getClass( w ) ).split( "." ).pop();
+
 	public static function exportTown( job:Dynamic ):String {
 		var size = num( job, "size", 15 );
 		if (size < 6) size = 6;
@@ -121,10 +143,32 @@ class TownExport {
 			riverWidth: model.riverWidth * S,
 			generator: "towngenerator-os",
 			version: VERSION,
+			name: model.name,
 			size: size, seed: seed,
 			citadel: model.citadelNeeded, plaza: model.plazaNeeded, walls: model.wallsNeeded,
-			inner_wall: model.innerWallNeeded, coast: model.coastNeeded, river: model.riverNeeded
+			inner_wall: model.innerWallNeeded, coast: model.coastNeeded, river: model.riverNeeded,
+			cityRadius: model.cityRadius * S
 		} );
+
+		// ---------- districts (one per generator patch that has a ward) ----------
+		var districtIdx = new Map<Ward, Int>();
+		var districts:Array<Dynamic> = [];
+		for (p in model.patches) {
+			var w = p.ward;
+			if (w == null) continue;
+			var d = polyGeom( p.shape );
+			d.index = districts.length;
+			d.name = w.name;
+			d.label = w.getLabel();
+			d.ward = wardType( w );
+			d.withinCity = p.withinCity;
+			d.withinWalls = p.withinWalls;
+			d.core = p.isCore;
+			d.plaza = p == model.plaza;
+			d.citadel = p == model.citadel;
+			districtIdx.set( w, districts.length );
+			districts.push( d );
+		}
 
 		// earth: everything the generator built, land and water
 		var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
@@ -134,29 +178,53 @@ class TownExport {
 		}
 		feats.push( polyFeature( "earth", [new Point( minX, minY ), new Point( maxX, minY ), new Point( maxX, maxY ), new Point( minX, maxY )] ) );
 
-		// roads: main arteries, from the centre out past the gates
+		// ---------- streets and roads ----------
 		var roads:Array<Dynamic> = [];
-		for (a in model.arteries) if (a.length >= 2) roads.push( line( a, Ward.MAIN_STREET * S ) );
+		for (i in 0...model.arteries.length) {
+			var a = model.arteries[i];
+			if (a.length < 2) continue;
+			var g = line( a, Ward.MAIN_STREET * S );
+			g.name = model.arteryNames != null && i < model.arteryNames.length ? model.arteryNames[i] : null;
+			roads.push( g );
+		}
 		feats.push( collection( "roads", roads ) );
 
-		// walls: outer first, then inner wall, then the castle's own wall
+		// ---------- walls ----------
 		var walls:Array<Dynamic> = [];
-		var towers:Array<Point> = [];
-		var gates:Array<Point> = [];
-		function addWall( w:CurtainWall, kind:String ) {
+		var wallParts:Array<Dynamic> = [];
+		var towers:Array<Dynamic> = [];
+		var gates:Array<Dynamic> = [];
+		function addWall( w:CurtainWall, kind:String, large:Bool ) {
 			if (w == null || w.shape == null || w.shape.length < 3) return;
 			var g = polyGeom( w.shape );
 			g.width = wallThickness;
 			g.kind = kind;
 			walls.push( g );
-			for (t in w.towers) towers.push( t );
-			for (t in w.gates) gates.push( t );
+			// standing stretches (the inner wall is partly demolished)
+			var n = w.shape.length;
+			for (i in 0...n) {
+				var standing = w.segments == null || i >= w.segments.length || w.segments[i];
+				var seg = line( [w.shape[i], w.shape[(i + 1) % n]], wallThickness );
+				seg.wall = kind;
+				seg.standing = standing;
+				wallParts.push( seg );
+			}
+			for (t in w.towers) {
+				var corner = w.shape.contains( t );
+				var r = Brush.THICK_STROKE * (large ? (corner ? 1.5 : 1.2) : (corner ? 1.15 : 0.92)) * S;
+				towers.push( {type: "Point", coordinates: xy( t ), wall: kind, corner: corner, radius: r} );
+			}
+			for (t in w.gates)
+				gates.push( {type: "Point", coordinates: xy( t ), wall: kind, name: model.getGateName( t )} );
 		}
-		if (model.wallsNeeded) addWall( model.wall, "outer" );
-		addWall( model.innerWall, "inner" );
-		for (p in model.patches) if (Std.isOfType( p.ward, Castle )) addWall( (cast p.ward:Castle).wall, "castle" );
+		if (model.wallsNeeded) addWall( model.wall, "outer", true );
+		addWall( model.innerWall, "inner", false );
+		for (p in model.patches) if (Std.isOfType( p.ward, Castle )) addWall( (cast p.ward:Castle).wall, "castle", true );
+		if (!model.wallsNeeded && model.border != null) for (t in model.border.gates)
+			gates.push( {type: "Point", coordinates: xy( t ), wall: "none", name: model.getGateName( t )} );
 		feats.push( collection( "walls", walls ) );
 
+		// ---------- water ----------
 		feats.push( collection( "rivers", model.river != null && model.river.length >= 2 ? [line( model.river, model.riverWidth * S )] : [] ) );
 
 		var planks:Array<Dynamic> = [];
@@ -167,98 +235,268 @@ class TownExport {
 		}
 		feats.push( collection( "planks", planks ) );
 
-		var buildings:Array<Polygon> = [];
-		var prisms:Array<Polygon> = [];
+		// ---------- everything inside the districts ----------
+		var houses:Array<Dynamic> = [];
+		var landmarks:Array<Dynamic> = [];
+		var landmarkParts:Array<Dynamic> = [];
+		var yards:Array<Dynamic> = [];
+		var details:Array<Dynamic> = [];
+		var labels:Array<Dynamic> = [];
+		var structures:Array<Dynamic> = [];
+
+		// Watabou-compatible summaries
+		var buildings:Array<Array<Array<Array<Float>>>> = [];
+		var prisms:Array<Array<Array<Array<Float>>>> = [];
 		var squares:Array<Polygon> = [];
 		var greens:Array<Polygon> = [];
 		var fields:Array<Polygon> = [];
-		var piers:Array<Polygon> = [];
 		var trees:Array<Point> = [];
-		var districts:Array<Dynamic> = [];
-		var landmarks:Array<Dynamic> = [];
+
+		function detail( geom:Dynamic, kind:String, w:Ward ):Void {
+			geom.kind = kind;
+			geom.district = districtIdx.get( w );
+			details.push( geom );
+		}
 
 		for (p in model.patches) {
 			var w = p.ward;
 			if (w == null) continue;
+			var di = districtIdx.get( w );
+			var type = wardType( w );
 
-			var label = w.getLabel();
-			var type = Type.getClassName( Type.getClass( w ) ).split( "." ).pop();
-			if (p.withinCity || label != null) {
-				var d = polyGeom( p.shape );
-				d.name = label != null ? label : "Outskirts";
-				d.ward = type;
-				d.withinWalls = p.withinWalls;
-				districts.push( d );
-			}
-
-			if (Std.isOfType( w, Castle )) {
-				// the castle's biggest building is its keep
-				var keep:Polygon = null;
-				for (b in w.buildings) if (keep == null || Math.abs( b.shape.square ) > Math.abs( keep.square )) keep = b.shape;
-				for (b in w.buildings) (b.shape == keep ? prisms : buildings).push( b.shape );
-			} else {
-				for (b in w.buildings) buildings.push( b.shape );
-			}
-
-			if (w.heroStructures != null) for (h in w.heroStructures) {
-				for (part in h.parts) switch (part.role) {
-					case Water, Garden, Yard:
-						greens.push( part.shape );
-					default:
-						buildings.push( part.shape );
+			// Wards the map draws from their own shape list (CityMap: castle keep and turrets, church,
+			// market fountain and stalls, abbey, park trees, college, headstones, arena)
+			var structKind = structureKind( w );
+			if (structKind != null && w.geometry != null) for (i in 0...w.geometry.length) {
+				var shp = w.geometry[i];
+				if (shp == null || shp.length < 3) continue;
+				var k = structKind;
+				if (Std.isOfType( w, Castle )) k = i == 0 ? "keep" : "castle_part";	// Castle.createGeometry pushes the keep first
+				var sg = polyGeom( shp );
+				sg.kind = k; sg.district = di; sg.ward = type;
+				structures.push( sg );
+				switch (k) {
+					case "keep": prisms.push( [ring( shp )] );
+					case "tree": trees.push( shp.center ); greens.push( shp );
+					case "headstone": // too small for the summary
+					default: buildings.push( [ring( shp )] );
 				}
+			}
+
+			// buildings
+			for (b in w.buildings) {
+				var rings = b.courtyard != null ? [ring( b.shape ), ring( b.courtyard, true )] : [ring( b.shape )];
+				houses.push( {
+					type: "Polygon", coordinates: rings,
+					district: di, ward: type,
+					kind: b.kind, height: b.heightTier, roof: b.roofTint >= 0 && b.roofTint < ROOF.length ? ROOF[b.roofTint] : "plain", roofId: b.roofTint,
+					ridges: [for (s in b.ridges) [xy( s.start ), xy( s.end )]],
+					hips: [for (s in b.hips) [xy( s.start ), xy( s.end )]]
+				} );
+				buildings.push( rings );
+			}
+
+			// landmarks
+			if (w.heroStructures != null) for (h in w.heroStructures) {
+				var li = landmarks.length;
 				var g = polyGeom( h.bounds );
-				g.kind = h.name;
+				g.index = li;
+				g.name = h.name;
+				g.district = di;
 				g.ward = type;
 				landmarks.push( g );
+				for (part in h.parts) {
+					var pg = polyGeom( part.shape );
+					pg.landmark = li;
+					pg.role = Std.string( part.role );
+					pg.stepped = part.isStepped;
+					pg.ridge = part.hasRidge;
+					pg.strokeWidth = part.strokeWidth * S;
+					landmarkParts.push( pg );
+					switch (part.role) {
+						case Water, Garden, Yard: greens.push( part.shape );
+						default: buildings.push( [ring( part.shape )] );
+					}
+				}
+				for (s in h.lines) {
+					var lg = line( [s.start, s.end], 0 );
+					lg.landmark = li;
+					lg.role = "line";
+					landmarkParts.push( lg );
+				}
+				var c = h.bounds.centroid;
+				labels.push( {type: "Point", coordinates: xy( c ), text: h.name, kind: "landmark", district: di} );
 			}
 
+			// ward-specific ground and features
 			if (p == model.plaza) squares.push( p.shape );
 			if (Std.isOfType( w, Market ) && p != model.plaza) squares.push( p.shape );
-
 			if (Std.isOfType( w, Park )) {
 				var pk:Park = cast w;
-				if (pk.lawn != null) greens.push( pk.lawn );
+				if (pk.lawn != null) { detail( polyGeom( pk.lawn ), "lawn", w ); greens.push( pk.lawn ); }
 			}
 			if (Std.isOfType( w, MonasteryWard )) {
 				var mw:MonasteryWard = cast w;
-				if (mw.garth != null) greens.push( mw.garth );
-				if (mw.garthTrees != null) for (t in mw.garthTrees) trees.push( t.center );
+				if (mw.garth != null) { detail( polyGeom( mw.garth ), "garth", w ); greens.push( mw.garth ); }
+				if (mw.garthTrees != null) for (t in mw.garthTrees) { detail( polyGeom( t ), "garth_tree", w ); trees.push( t.center ); }
 			}
 			if (Std.isOfType( w, CemeteryWard )) {
 				var cw:CemeteryWard = cast w;
-				if (cw.enclosure != null) greens.push( cw.enclosure );
+				if (cw.enclosure != null) { detail( polyGeom( cw.enclosure ), "cemetery", w ); greens.push( cw.enclosure ); }
 			}
 			if (Std.isOfType( w, Farm )) {
 				var fw:Farm = cast w;
-				if (fw.fields != null) for (f in fw.fields) fields.push( f.shape );
+				if (fw.fields != null) for (f in fw.fields) {
+					var fg = polyGeom( f.shape );
+					fg.tint = f.tint;
+					detail( fg, "field", w );
+					fields.push( f.shape );
+				}
+				if (fw.hedgerows != null) for (h in fw.hedgerows) detail( line( [h.a, h.b], 0 ), "hedgerow", w );
 			}
 			if (Std.isOfType( w, HarborWard )) {
 				var hw:HarborWard = cast w;
-				if (hw.piers != null) for (pr in hw.piers) piers.push( pr );
+				if (hw.piers != null) for (pr in hw.piers) detail( polyGeom( pr ), "pier", w );
 			}
-			if (w.yardDetail != null) for (dot in w.yardDetail.dots) if (dot.role == 1) trees.push( dot.p );
+			if (Std.isOfType( w, TanneryWard )) {
+				var tw:TanneryWard = cast w;
+				if (tw.vats != null) for (v in tw.vats) detail( polyGeom( v ), "vat", w );
+			}
+			if (Std.isOfType( w, MilitaryWard )) {
+				var mw:MilitaryWard = cast w;
+				if (mw.tents != null) for (t in mw.tents) detail( polyGeom( t ), "tent", w );
+			}
+			if (Std.isOfType( w, PatriciateWard )) {
+				var pw:PatriciateWard = cast w;
+				if (pw.gardens != null) for (gd in pw.gardens) { detail( polyGeom( gd ), "garden", w ); greens.push( gd ); }
+			}
+			if (Std.isOfType( w, ArenaWard )) {
+				var aw:ArenaWard = cast w;
+				if (aw.innerRing != null) detail( polyGeom( aw.innerRing ), "arena_floor", w );
+			}
+
+			// yard details (wells, stalls, trees, gardens, copses, ...)
+			var yd = w.yardDetail;
+			if (yd != null) {
+				for (yp in yd.polys) {
+					var g = polyGeom( yp.shape );
+					g.role = yardPolyRole( yp.role ); g.roleId = yp.role;
+					g.alpha = yp.alpha; g.stroke = yp.stroke; g.district = di; g.theme = yd.theme;
+					yards.push( g );
+				}
+				for (yl in yd.lines) {
+					var g = line( [yl.a, yl.b], yl.width * S );
+					g.role = yardLineRole( yl.role ); g.roleId = yl.role;
+					g.alpha = yl.alpha; g.district = di; g.theme = yd.theme;
+					yards.push( g );
+				}
+				for (dot in yd.dots) {
+					yards.push( {type: "Point", coordinates: xy( dot.p ), radius: dot.r * S, role: yardDotRole( dot.role ), roleId: dot.role,
+						alpha: dot.alpha, stroke: dot.stroke, district: di, theme: yd.theme} );
+					if (dot.role == 1 || dot.role == 6 || dot.role == 7) trees.push( dot.p );
+				}
+			}
+
+			// district label, where the map puts it
+			if (p.withinCity && w.name != null)
+				labels.push( {type: "Point", coordinates: xy( p.shape.center ), text: w.name, kind: "district",
+					district: di, priority: wardPriority( w )} );
 		}
 
-		feats.push( multiPolyFeature( "buildings", buildings ) );
-		feats.push( multiPolyFeature( "prisms", prisms ) );
+		// gate and street labels, city name
+		if (model.border != null) for (gate in model.border.gates) {
+			var name = model.getGateName( gate );
+			if (name == null) continue;
+			var dir = gate.subtract( model.center );
+			if (dir.length > 0) dir.normalize( 15 );
+			labels.push( {type: "Point", coordinates: xy( gate.add( dir ) ), text: name, kind: "gate"} );
+		}
+		for (i in 0...model.arteries.length) {
+			var a = model.arteries[i];
+			if (a.length < 2 || model.arteryNames == null || i >= model.arteryNames.length) continue;
+			var m = Std.int( (a.length - 1) / 2 );
+			var p0 = a[m], p1 = a[m + 1];
+			labels.push( {type: "Point", coordinates: xy( new Point( (p0.x + p1.x) / 2, (p0.y + p1.y) / 2 ) ),
+				text: model.arteryNames[i], kind: "street", angle: Math.atan2( -(p1.y - p0.y), p1.x - p0.x )} );
+		}
+		if (model.name != null)
+			labels.push( {type: "Point", coordinates: xy( model.center ), text: model.name, kind: "city"} );
+
+		// ---------- what the map draws on top of the model ----------
+		var coast:Array<Dynamic> = [];
+		if (model.waterbody != null && model.waterbody.length > 0)
+			for (l in CityMap.computeCoastPolylines( model ).lines) if (l.length >= 2) coast.push( line( l, 0 ) );
+		var ships = [for (s in CityMap.computeMooredShips( model )) {type: "Point", coordinates: xy( s.p ), angle: -s.ang}];
+		var waterGates:Array<Dynamic> = [];
+		for (w in [model.wall, model.innerWall]) if (w != null)
+			for (wg in CityMap.computeWaterGates( w, model ))
+				waterGates.push( {type: "MultiPoint", coordinates: [xy( wg.t1 ), xy( wg.t2 )], center: xy( wg.hit )} );
+
+		// ---------- Watabou-compatible collections ----------
+		feats.push( {type: "MultiPolygon", id: "buildings", coordinates: buildings} );
+		feats.push( {type: "MultiPolygon", id: "prisms", coordinates: prisms} );
 		feats.push( multiPolyFeature( "squares", squares ) );
 		feats.push( multiPolyFeature( "greens", greens ) );
 		feats.push( multiPolyFeature( "fields", fields ) );
-		feats.push( { type: "MultiPoint", id: "trees", coordinates: [for (t in trees) xy( t )] } );
+		feats.push( {type: "MultiPoint", id: "trees", coordinates: [for (t in trees) xy( t )]} );
 		feats.push( collection( "districts", districts ) );
-
 		var water:Array<Polygon> = [];
 		if (model.waterbody != null) for (p in model.waterbody) water.push( p.shape );
 		if (water.length > 0) feats.push( multiPolyFeature( "water", water ) );
 
-		// extras from this fork
-		feats.push( multiPolyFeature( "piers", piers ) );
+		// ---------- full data ----------
+		feats.push( collection( "houses", houses ) );
+		feats.push( collection( "structures", structures ) );
 		feats.push( collection( "landmarks", landmarks ) );
-		feats.push( { type: "MultiPoint", id: "gates", coordinates: [for (t in gates) xy( t )] } );
-		feats.push( { type: "MultiPoint", id: "towers", coordinates: [for (t in towers) xy( t )] } );
+		feats.push( collection( "landmarkParts", landmarkParts ) );
+		feats.push( collection( "details", details ) );
+		feats.push( collection( "yards", yards ) );
+		feats.push( collection( "wallParts", wallParts ) );
+		feats.push( collection( "towers", towers ) );
+		feats.push( collection( "gates", gates ) );
+		feats.push( collection( "labels", labels ) );
+		feats.push( collection( "coast", coast ) );
+		feats.push( collection( "ships", ships ) );
+		feats.push( collection( "waterGates", waterGates ) );
 
 		return haxe.Json.stringify( { type: "FeatureCollection", features: feats } );
+	}
+
+	// What a ward's own shape list holds, for wards the map draws from it (null: it draws buildings)
+	static function structureKind( w:Ward ):String {
+		return switch (Type.getClass( w )) {
+			case Castle: "castle";
+			case Cathedral: "church";
+			case Market: "market_feature";
+			case MonasteryWard: "abbey";
+			case Park: "tree";
+			case UniversityWard: "college";
+			case CemeteryWard: "headstone";
+			case ArenaWard: "arena";
+			default: null;
+		};
+	}
+
+	// Same order the map uses to decide which district names win space
+	static function wardPriority( ward:Ward ):Int {
+		return switch (Type.getClass( ward )) {
+			case Castle: 0;
+			case Cathedral: 1;
+			case Market: 2;
+			case AdministrationWard: 3;
+			case MonasteryWard: 4;
+			case GranaryWard: 5;
+			case Park: 6;
+			case PatriciateWard: 7;
+			case TanneryWard: 8;
+			case MerchantWard: 9;
+			case MilitaryWard: 10;
+			case CraftsmenWard: 11;
+			case GateWard: 12;
+			case Slum: 13;
+			case Farm: 14;
+			default: 15;
+		};
 	}
 
 	// --- GeoJSON helpers (y flipped to point north, scaled by S, 3 decimals) ---
@@ -267,15 +505,15 @@ class TownExport {
 
 	static function xy( p:Point ):Array<Float> return [r3( p.x * S ), r3( -p.y * S )];
 
-	static function ring( poly:Array<Point> ):Array<Array<Float>> {
+	// Closed ring; outer rings counter-clockwise, holes clockwise
+	static function ring( poly:Array<Point>, hole:Bool=false ):Array<Array<Float>> {
 		var pts = [for (p in poly) xy( p )];
-		// GeoJSON rings are closed and counter-clockwise
 		var area = 0.0;
 		for (i in 0...pts.length) {
 			var a = pts[i], b = pts[(i + 1) % pts.length];
 			area += a[0] * b[1] - b[0] * a[1];
 		}
-		if (area < 0) pts.reverse();
+		if ((area < 0) != hole) pts.reverse();
 		if (pts.length > 0) pts.push( pts[0].copy() );
 		return pts;
 	}

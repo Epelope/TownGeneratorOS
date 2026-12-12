@@ -38,27 +38,31 @@ node tools/export/towngen-export.js --jobs jobs.json
 ## Output
 
 A `FeatureCollection` with the town centre at (0, 0), y pointing north, and units where a main street is
-8 wide (as in Watabou's export).
+8 wide (as in Watabou's export). It holds everything the generator made, with the generator's own names.
 
-| id | type | contents |
-|---|---|---|
-| `values` | – | `roadWidth`, `towerRadius`, `wallThickness`, `riverWidth`, and the settings used |
-| `earth` | Polygon | extent of the generated area |
-| `roads` | GeometryCollection of LineString (`width`) | main streets and the roads out through the gates |
-| `walls` | GeometryCollection of Polygon (`width`, `kind`: outer / inner / castle) | curtain walls |
-| `rivers` | GeometryCollection of LineString (`width`) | the river |
-| `planks` | GeometryCollection of LineString (`width`, `style`) | bridges |
-| `buildings` | MultiPolygon | all buildings, landmark roofs included |
-| `prisms` | MultiPolygon | the castle keep |
-| `squares` | MultiPolygon | plaza and market squares |
-| `greens` | MultiPolygon | parks, cloister garths, cemeteries, landmark gardens and pools |
-| `fields` | MultiPolygon | farm fields |
-| `trees` | MultiPoint | trees in yards, gardens and copses |
-| `districts` | GeometryCollection of Polygon (`name`, `ward`, `withinWalls`) | district outlines; `name` is the district type only (Market, Harbor, ...), never a place name |
-| `water` | MultiPolygon | sea or lake, for coastal towns |
-| `piers` | MultiPolygon | harbor piers (extra) |
-| `landmarks` | GeometryCollection of Polygon (`kind`, `ward`) | landmark footprints and their building type (extra) |
-| `gates`, `towers` | MultiPoint | gate and tower positions (extra) |
+### Full data
+
+| id | contents |
+|---|---|
+| `values` | settings used, city `name`, `roadWidth`, `towerRadius`, `wallThickness`, `riverWidth`, `cityRadius` |
+| `districts` | every district: `name`, `label` (type, e.g. Market), `ward` (class), `withinCity`, `withinWalls`, `core`, `plaza`, `citadel`, `index` |
+| `houses` | every building: `district`, `ward`, `kind` (rect, l, u, t, annex, octagon, courtyard), `height` (1–3), `roof` (plain, terracotta, timber, slate), courtyard as a hole, `ridges`, `hips` |
+| `structures` | what castles, churches, markets, abbeys, parks, colleges, cemeteries and arenas are drawn from: `kind` (keep, castle_part, church, market_feature, abbey, tree, college, headstone, arena) |
+| `landmarks` | each landmark's footprint, `name`, `district` |
+| `landmarkParts` | landmark parts: `landmark`, `role` (RoofStone, RoofSlate, RoofTerracotta, RoofTimber, RoofCanvas, Water, Garden, Yard, DarkFeature, line), `stepped`, `ridge`, `strokeWidth` |
+| `details` | `kind`: field (`tint`), hedgerow, lawn, garth, garth_tree, cemetery, garden, pier, vat, tent, arena_floor |
+| `yards` | yard details (wells, stalls, paving, trees, copses...): polygons, lines and points with `role` (named as the map colours them), `roleId`, `alpha`, `radius`, `theme` |
+| `roads` | main streets and roads out through the gates, with `name` |
+| `walls`, `wallParts` | wall outlines (`kind`: outer, inner, castle) and each stretch with `standing` (false where the inner wall is demolished) |
+| `towers`, `gates` | towers with `radius`, `corner`; gates with `name` |
+| `rivers`, `planks` | river; bridges with `style` |
+| `labels` | text the map shows: `kind` city, district (`priority`), gate, street (`angle`), landmark |
+| `water`, `coast`, `ships`, `waterGates` | sea cells, the drawn coastline, moored ships (`angle`), river gates in the walls |
+
+### Watabou-compatible summary
+
+`earth`, `buildings`, `prisms` (the castle keep), `squares`, `greens`, `fields`, `trees` keep Watabou's ids and
+shapes so tools written for its export can read the file; they repeat what the full data holds in less detail.
 
 ## Noteborn map pipeline
 
