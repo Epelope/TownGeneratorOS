@@ -20,5 +20,10 @@
 	<assets path="Assets">
 		<image path="maroubra.png" id="font" />
 	</assets>
+
+	<!-- Realistic lighting: fetched only when switched on. Textures: polyhaven.com, CC0 -->
+	<library name="hd" preload="false" />
+	<assets path="Assets/hd" rename="hd" include="light.js" type="text" embed="false" library="hd" />
+	<assets path="Assets/hd" rename="hd" include="*.jpg" type="binary" embed="false" library="hd" />
 	
 </project>

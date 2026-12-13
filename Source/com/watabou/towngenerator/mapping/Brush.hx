@@ -42,7 +42,7 @@ class Brush {
 
 	public function setShadow( g:Graphics, alpha:Float=0.22 ) {
 		noStroke( g );
-		g.beginFill( 0x000000, alpha );
+		g.beginFill( 0x000000, HDView.on ? 0 : alpha );
 	}
 
 	public function setColor( g:Graphics, fill:Int, line=-1, stroke=NORMAL_STROKE, miter=true, alpha:Float=1.0 ) {

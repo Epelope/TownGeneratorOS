@@ -78,6 +78,7 @@ class TownScene extends Scene {
 		buildHtmlMapKeyPanel();
 		buildHtmlCartographyOverlay();
 		attachZoomAndPanListeners();
+		com.watabou.towngenerator.mapping.HDView.attach( map, title );
 		#else
 		buttons = new Sprite();
 		addChild( buttons );
@@ -414,6 +415,11 @@ class TownScene extends Scene {
 			frameVisible = v;
 			var fr = doc.getElementById( "town-border-frame" );
 			if (fr != null) fr.style.display = v ? "block" : "none";
+		} );
+
+		addToggle( "Realistic", com.watabou.towngenerator.mapping.HDView.on, function( v ) {
+			com.watabou.towngenerator.mapping.HDView.on = v;
+			StateManager.regenerate();
 		} );
 
 		body.appendChild( grid );

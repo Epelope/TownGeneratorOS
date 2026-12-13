@@ -93,6 +93,8 @@ class StateManager {
 		if (river != null) parts.push( '$RIVER=' + (river ? "1" : "0") );
 		if (innerWall != null) parts.push( '$INNER_WALL=' + (innerWall ? "1" : "0") );
 
+		if (com.watabou.towngenerator.mapping.HDView.on) parts.push( "hd=1" );
+
 		var loc = Browser.location;
 		var search1 = loc.search;
 		var search2 = parts.join( "&" );

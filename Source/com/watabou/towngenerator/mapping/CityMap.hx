@@ -46,6 +46,9 @@ class CityMap extends Sprite {
 	public function new( model:Model ) {
 		super();
 
+		var p = Palette.DEFAULT;		// lit view: the sun is computed, so no painted-on dark outlines
+		palette = HDView.on ? new Palette( p.paper, p.light, p.medium, 0x4a4238, p.water, p.shore, p.bridge ) : p;
+		HDView.begin();
 		brush = new Brush( palette );
 
 		var model = Model.instance;
@@ -68,6 +71,7 @@ class CityMap extends Sprite {
 				brush.setFill( g0, paved ? STREET_PAVED : STREET_DIRT, 1.0 );
 				g0.drawPolygon( patch.shape );
 				g0.endFill();
+				HDView.poly( patch.shape, paved ? HDView.COBBLE : HDView.DIRT );
 
 				var lots = patch.ward.blocks != null && patch.ward.blocks.length > 0 ? patch.ward.blocks :
 					(patch.ward.cityBlock != null && !Std.isOfType( patch.ward, Market ) && !Std.isOfType( patch.ward, Park ) ? [patch.ward.cityBlock] : []);
@@ -87,6 +91,7 @@ class CityMap extends Sprite {
 						g0.beginBitmapFill( CropTextures.get( crop ), CropTextures.matrix( Ward.longestEdgeAngle( lot ), c.x, c.y ), true, true );
 						drawRoundedPolygon( g0, lot, 0.6 );
 						g0.endFill();
+						HDView.poly( lot, suburb ? HDView.SOIL : HDView.GRASS, 0, suburb ? Ward.longestEdgeAngle( lot ) : null );
 						if (suburb && patch.ward.geometry != null) {
 							// each house in the outskirts has its own small yard among the crofts
 							brush.noStroke( g0 );
@@ -172,6 +177,7 @@ class CityMap extends Sprite {
 						gf.beginBitmapFill( CropTextures.get( crop ), CropTextures.matrix( f.angle, c.x + shift * 7, c.y - shift * 5 ), true, true );
 						gf.drawPolygon( f.shape );
 						gf.endFill();
+						HDView.poly( f.shape, HDView.SOIL, 0, f.angle );
 						gf.lineStyle();
 					}
 				}
@@ -211,7 +217,10 @@ class CityMap extends Sprite {
 		// Roads out of town and the main streets, above the fields so nothing hides them
 		var roadLayer = new Shape();
 		for (road in model.roads)
+		{
 			drawRoad( roadLayer.graphics, road );
+			HDView.line( [for (v in road) v], Ward.MAIN_STREET * 0.8, HDView.COBBLE );
+		}
 		addChild( roadLayer );
 
 		addChild( buildWater( model ) );
@@ -243,6 +252,7 @@ class CityMap extends Sprite {
 			var g = patchView.graphics;
 			switch (Type.getClass( patch.ward )) {
 				case Castle:
+					HDView.poly( patch.shape, HDView.DIRT );
 					drawBuilding( g, patch.ward.geometry, palette.light, palette.dark, Brush.NORMAL_STROKE * 2 );
 				case Cathedral:
 					var cat:Cathedral = cast patch.ward;
@@ -292,6 +302,7 @@ class CityMap extends Sprite {
 						g.lineStyle( 3.2, 0xcfc7a0, 0.85, false, null, CapsStyle.ROUND, JointStyle.ROUND );
 						g.drawPolygon( hill.curtain );
 						g.lineStyle();
+						HDView.line( [for (v in hill.curtain) v], Brush.THICK_STROKE * 0.9, HDView.STONE, 6, true );
 						brush.setShadow( g, 0.25 );
 						drawOffsetPolygon( g, hill.curtain, new Point( 0.6, 0.6 ) );
 						g.endFill();
@@ -350,7 +361,7 @@ class CityMap extends Sprite {
 							brush.setShadow( g, 0.2 );
 							drawOffsetPolygon( g, tent, new Point( 0.3, 0.3 ) );
 							g.endFill();
-							drawRoofFacets( g, tent, blendColor( palette.paper, 0xd8c8a0, 0.5 ), palette.dark );
+							drawRoofFacets( g, tent, blendColor( palette.paper, 0xd8c8a0, 0.5 ), palette.dark, HDView.PLAIN, 0.4, 2.4 );
 							if (tent.length == 4) {
 								var e0 = Point.distance( tent[0], tent[1] ), e1 = Point.distance( tent[1], tent[2] );
 								var a0 = e0 >= e1 ? tent[0] : tent[1], a1 = e0 >= e1 ? tent[1] : tent[2];
@@ -381,6 +392,8 @@ class CityMap extends Sprite {
 							var dye = dyes[Std.int( hv * dyes.length )];
 							g.beginFill( dye, 1.0 );
 							g.drawPolygon( inner );
+							HDView.line( [for (v in vat) v], 0.3, HDView.STONE, 0.8, true );
+							HDView.poly( [for (v in inner) v], HDView.PLAIN, 0.2 );
 							g.endFill();
 							g.beginFill( 0xffffff, 0.22 );
 							g.drawCircle( vc.x - 0.15, vc.y - 0.15, Math.sqrt( Math.abs( inner.square ) ) * 0.18 );
@@ -406,8 +419,10 @@ class CityMap extends Sprite {
 					drawBuilding( g, patch.ward.geometry, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.2 );
 				case CemeteryWard:
 					brush.setColor( g, palette.light, palette.dark, Brush.THIN_STROKE );
-					for (stone in patch.ward.geometry)
+					for (stone in patch.ward.geometry) {
 						g.drawPolygon( stone );
+						HDView.bevel( [for (v in stone) v], HDView.STONE, 0.5, 1 );
+					}
 				case HarborWard:
 					var harbor:HarborWard = cast patch.ward;
 					if (harbor.piers != null && harbor.piers.length > 0) {
@@ -418,8 +433,10 @@ class CityMap extends Sprite {
 						g.endFill();
 
 						brush.setColor( g, pierWood, palette.dark, Brush.THIN_STROKE * 1.1 );
-						for (dock in harbor.piers)
+						for (dock in harbor.piers) {
 							g.drawPolygon( dock );
+							HDView.poly( [for (v in dock) v], HDView.TIMBER, 1.0 );
+						}
 						g.endFill();
 					}
 					drawWardBuildings( g, patch.ward );
@@ -611,6 +628,7 @@ class CityMap extends Sprite {
 		g.beginBitmapFill( getWaterTile(), m, true, true );
 		for (w in water) g.drawPolygon( w.shape );
 		g.endFill();
+		for (w in water) HDView.poly( w.shape, HDView.WATER );
 
 		var sea = model.coastline != null ? model.coastline.map( function( l ) return smoothLine( l, 2 ) ) : [];
 		var banks = model.riverBanks != null ? model.riverBanks.map( function( l ) return smoothLine( l, 2 ) ) : [];
@@ -800,6 +818,18 @@ class CityMap extends Sprite {
 			g.beginFill( wood );
 			poly( deck );
 			g.endFill();
+			// a high curved side round a sunken deck
+			var rail = [for (q in outer) at( q.x, q.y )];
+			HDView.bevel( rail, HDView.TIMBER, 0.7, 1.7 );
+			HDView.poly( [for (q in deck) at( q.x, q.y )], HDView.TIMBER, 0.6 );
+			HDView.line( [at( -L * 0.2, W * 0.36 ), at( -L * 0.2, -W * 0.36 )], W * 0.12, HDView.TIMBER, 1.2 );
+			HDView.line( [at( L * 0.15, W * 0.36 ), at( L * 0.15, -W * 0.36 )], W * 0.12, HDView.TIMBER, 1.2 );
+			if (sh.kind != "rowboat") {
+				var mast = at( L * 0.1, 0 );
+				HDView.dome( mast.x, mast.y, W * 0.14, HDView.TIMBER, 4, 7 );
+				var bale = at( -L * 0.25, 0 );
+				HDView.dome( bale.x, bale.y, W * 0.25, HDView.PLAIN, 0.8, 1.8 );
+			}
 			// planking along the length
 			g.lineStyle( Brush.THIN_STROKE * 0.4, palette.dark, 0.35 );
 			for (k in [-0.18, 0.18]) {
@@ -1005,6 +1035,7 @@ class CityMap extends Sprite {
 						pc.subtract( pu.scale( pw ) ).add( pn.scale( halfW ) )
 					] );
 					g.drawPolygon( cutwater );
+					HDView.bevel( [for (v in cutwater) v], HDView.STONE, 1, 2 );
 				}
 				g.endFill();
 			}
@@ -1015,6 +1046,10 @@ class CityMap extends Sprite {
 		brush.setFill( g, palette.bridge );
 		g.drawPolygon( ribbon );
 		g.endFill();
+		var span = bridge.style == WoodenTimber ? HDView.TIMBER : HDView.STONE;
+		HDView.poly( [for (v in ribbon) v], bridge.style == WoodenTimber ? HDView.TIMBER : HDView.COBBLE, 2.2 );
+		HDView.line( leftEdge, parapetW, span, 3.2 );
+		HDView.line( rightEdge, parapetW, span, 3.2 );
 
 		g.lineStyle( parapetW, palette.dark, 1, false, null, CapsStyle.ROUND, JointStyle.ROUND );
 		g.drawPolyline( leftEdge );
@@ -1091,6 +1126,7 @@ class CityMap extends Sprite {
 			g.endFill();
 
 			brush.setStroke( g, palette.dark, Brush.THIN_STROKE * 0.85, true, 0.55 );
+			for (s in shops) HDView.bevel( [for (v in s) v], HDView.TILE, 4, 6 );
 			for (r in shopRidges) {
 				g.moveToPoint( r.a );
 				g.lineToPoint( r.b );
@@ -1111,8 +1147,10 @@ class CityMap extends Sprite {
 				}
 			}
 			brush.setColor( g, palette.medium, palette.dark, Brush.NORMAL_STROKE * 1.1 );
-			for (tp in turrets)
+			for (tp in turrets) {
 				g.drawPolygon( tp );
+				HDView.bevel( [for (v in tp) v], HDView.STONE, 7, 9 );
+			}
 			g.endFill();
 		}
 	}
@@ -1207,6 +1245,7 @@ class CityMap extends Sprite {
 	private function drawWall( g:Graphics, wall:CurtainWall, large:Bool ):Void {
 		var outerW = Brush.THICK_STROKE * 1.15;
 		var walkW = Brush.THICK_STROKE * 0.52;
+		HDView.line( [for (v in wall.shape) v], outerW, HDView.STONE, 7, true );
 
 		// 1. Directional wall drop shadow
 		g.lineStyle( outerW, palette.dark, 0.25, false, null, CapsStyle.ROUND, JointStyle.ROUND );
@@ -1237,6 +1276,8 @@ class CityMap extends Sprite {
 
 	private function drawInnerWall( g:Graphics, wall:CurtainWall ):Void {
 		var outerW = Brush.THICK_STROKE * 0.78 * 1.15;
+		for (i in 0...wall.shape.length)
+			if (wall.segments[i]) HDView.line( [wall.shape[i], wall.shape[(i + 1) % wall.shape.length]], outerW, HDView.STONE, 5 );
 		var walkW = Brush.THICK_STROKE * 0.78 * 0.52;
 
 		inline function drawActiveSegments( offX:Float, offY:Float ) {
@@ -1331,9 +1372,10 @@ class CityMap extends Sprite {
 	}
 
 	private function drawTower( g:Graphics, p:Point, r:Float, fill:Int, alpha:Float=1.0, crenellated:Bool=true ) {
+		HDView.disc( p.x, p.y, r, HDView.STONE, 12 );
 		// Directional drop shadow
 		brush.noStroke( g );
-		g.beginFill( 0x000000, 0.22 * alpha );
+		g.beginFill( 0x000000, HDView.on ? 0 : 0.22 * alpha );
 		g.drawCircle( p.x + 0.55, p.y + 0.55, r );
 		g.endFill();
 
@@ -1417,12 +1459,12 @@ class CityMap extends Sprite {
 		for (block in blocks) drawRoofFacets( g, block, roofColor, line );
 	}
 
-	private function drawRoofFacets( g:Graphics, block:Polygon, roofColor:Int, line:Int ):Void {
+	private function drawRoofFacets( g:Graphics, block:Polygon, roofColor:Int, line:Int, ?id:Int, eave:Float=4.5, ridge:Float=8 ):Void {
 		var n = block.length;
 		if (n < 3 || Math.abs( block.square ) < 0.8) return;
 		var sun = new Point( -0.707, -0.707 );
-		var lit = blendColor( roofColor, 0xfff5e4, 0.26 );
-		var dark = blendColor( roofColor, palette.dark, 0.26 );
+		var lit = HDView.on ? roofColor : blendColor( roofColor, 0xfff5e4, 0.26 );
+		var dark = HDView.on ? roofColor : blendColor( roofColor, palette.dark, 0.26 );
 		var c = block.centroid;
 		// ridge: for a rectangle, along the long axis, short of the ends by half the width
 		var ra = c, rb = c;
@@ -1451,6 +1493,7 @@ class CityMap extends Sprite {
 			if (r0 != r1) g.lineToPoint( r0 );
 			g.lineToPoint( v0 );
 			g.endFill();
+			HDView.slope( v0, v1, r0, r1, id != null ? id : HDView.roofMaterial( roofColor ), eave, ridge, HDView.fall( v0, v1, mid ) );
 		}
 		// hips and ridge
 		g.lineStyle( Brush.THIN_STROKE * 0.7, line, 0.45 );
@@ -1522,12 +1565,18 @@ class CityMap extends Sprite {
 				brush.setColor( g, fill, fill, 0, false, p.alpha );
 			g.drawPolygon( p.shape );
 			g.endFill();
+			if (p.stroke && p.alpha > 0.5) {
+				var pts = [for (v in p.shape) v];
+				if (p.role == 2) HDView.line( pts, 0.3, HDView.STONE, 0.8, true );	// a pool inside its curb
+				else HDView.bevel( pts, p.role == 3 || p.role == 4 ? HDView.TIMBER : HDView.PLAIN, 0.3, 0.9 );
+			}
 		}
 
 		for (l in yd.lines) {
 			brush.setStroke( g, lineColor( l.role ), l.width, false, l.alpha );
 			g.moveTo( l.a.x, l.a.y );
 			g.lineTo( l.b.x, l.b.y );
+			if (l.alpha > 0.5) HDView.line( [l.a, l.b], l.width, HDView.TIMBER, 1.1 );
 		}
 
 		for (d in yd.dots) {
@@ -1549,6 +1598,12 @@ class CityMap extends Sprite {
 				brush.setColor( g, fill, fill, 0, false, d.alpha );
 			g.drawCircle( d.p.x, d.p.y, d.r );
 			g.endFill();
+			if (d.alpha > 0.5) {
+				if (d.role == 2) {		// a well: stone ring round dark water
+					HDView.disc( d.p.x, d.p.y, d.r * 1.35, HDView.STONE, 1.2 );
+					HDView.disc( d.p.x, d.p.y, d.r * 0.8, HDView.PLAIN, 0.1 );
+				} else HDView.dome( d.p.x, d.p.y, d.r, HDView.PLAIN, 0.2, 0.3 + Math.min( 1.5, d.r * 3 ) );
+			}
 		}
 	}
 
@@ -1576,12 +1631,32 @@ class CityMap extends Sprite {
 					case Water: palette.water;
 					case Garden: palette.foliage;
 					case Yard: blendColor( palette.paper, palette.light, 0.30 );
-					case DarkFeature: blendColor( palette.medium, palette.dark, 0.45 );
+					case DarkFeature: HDView.on ? blendColor( palette.medium, palette.light, 0.5 ) : blendColor( palette.medium, palette.dark, 0.45 );
 				};
 				var alpha = part.role == Garden ? 0.78 : 1.0;
+				if (HDView.on && (part.role == RoofTimber || part.role == DarkFeature)) fill = blendColor( fill, 0xfff0d8, 0.3 );
 				brush.setColor( g, fill, palette.dark, Brush.NORMAL_STROKE * part.strokeWidth, false, alpha );
 				g.drawPolygon( part.shape );
 				g.endFill();
+				var pts = [for (v in part.shape) v];
+				switch (part.role) {
+					case RoofStone, RoofSlate, RoofTerracotta, RoofTimber, RoofCanvas:
+						var id = part.role == RoofCanvas ? HDView.PLAIN : HDView.roofMaterial( fill );
+						var ridged = part.hasRidge && pts.length == 4
+							? com.watabou.towngenerator.building.Building.fromLot( part.shape, 1, 0, 0, 0 ).ridges : null;
+						if (ridged != null && ridged.length > 0) {
+							var ra = ridged[0].start, rb = ridged[0].end;
+							for (i in 0...4) {
+								var v0 = pts[i], v1 = pts[(i + 1) % 4];
+								var q0 = Point.distance( v0, ra ) <= Point.distance( v0, rb ) ? ra : rb;
+								var q1 = Point.distance( v1, ra ) <= Point.distance( v1, rb ) ? ra : rb;
+								HDView.slope( v0, v1, q0, q1, id, 5, 8, HDView.fall( v0, v1, part.shape.centroid ) );
+							}
+						} else HDView.bevel( pts, id, 4, 8 );
+					case DarkFeature: HDView.bevel( pts, HDView.STONE, 2, 3.5 );
+					case Water: HDView.line( pts, 0.3, HDView.STONE, 0.8, true );
+					default:
+				}
 
 				// Radial dome highlight on octagonal/circular hero roofs
 				if (part.shape.length >= 8 && (part.role == RoofTerracotta || part.role == RoofSlate || part.role == RoofStone)) {
@@ -1665,8 +1740,9 @@ class CityMap extends Sprite {
 		var light = blendColor( col, 0xf2f0b8, 0.4 );
 		var small = r < 0.6;
 		var lobes = small ? 4 : 6 + Std.int( h * 3 );
+		HDView.crown( x, y, r );
 		brush.noStroke( g );
-		g.beginFill( 0x14180e, 0.38 * alpha );
+		g.beginFill( 0x14180e, HDView.on ? 0 : 0.38 * alpha );
 		g.drawCircle( x + r * 0.42, y + r * 0.42, r * 0.98 );
 		g.endFill();
 		// inked silhouette, as heavy as the buildings' outlines
@@ -1739,6 +1815,7 @@ class CityMap extends Sprite {
 		brush.setColor( g, stoneDark, palette.dark, Brush.NORMAL_STROKE * 1.4 );
 		drawSmoothClosedCurve( g, ring( R ) );
 		g.endFill();
+		HDView.poly( [for (v in ring( R )) v], HDView.STONE, 9 );
 
 		// seating tiers, lit on the far (south-east) side of the bowl and shaded on the near side
 		var tiers = 6;
@@ -1757,6 +1834,7 @@ class CityMap extends Sprite {
 				brush.noStroke( g );
 				g.beginFill( col, 1.0 );
 				g.moveToPoint( a ); g.lineToPoint( b ); g.lineToPoint( c ); g.lineToPoint( d ); g.lineToPoint( a );
+				HDView.poly( [a, b, c, d], HDView.STONE, 1 + (tiers - k) * 1.1 );
 				g.endFill();
 			}
 			g.lineStyle( Brush.THIN_STROKE * 0.55, palette.dark, 0.35 );
@@ -1799,6 +1877,7 @@ class CityMap extends Sprite {
 		brush.setColor( g, 0xd9c592, palette.dark, Brush.NORMAL_STROKE * 1.3 );
 		drawSmoothClosedCurve( g, ring( r0 ) );
 		g.endFill();
+		HDView.poly( [for (v in ring( r0 )) v], HDView.DIRT, 0.1 );
 		g.lineStyle( Brush.THIN_STROKE * 0.5, 0xb59f6a, 0.6 );
 		var rakes = 7;
 		for (k in 1...rakes) {
@@ -1847,6 +1926,9 @@ class CityMap extends Sprite {
 				brush.setColor( g, blendColor( palette.light, 0xb8ab90, 0.4 ), palette.dark, Brush.THIN_STROKE );
 				g.drawCircle( c.x, c.y, rad * 0.2 );
 				g.endFill();
+				HDView.disc( c.x, c.y, rad, HDView.STONE, 1.1 );
+				HDView.disc( c.x, c.y, rad * 0.78, HDView.PLAIN, 0.3 );
+				HDView.dome( c.x, c.y, rad * 0.22, HDView.STONE, 1, 3 );
 			} else if (i == 0) {
 				// statue: stepped plinth with the figure on top
 				brush.setShadow( g, 0.25 );
@@ -1861,6 +1943,8 @@ class CityMap extends Sprite {
 				brush.setColor( g, 0x6d7a72, palette.dark, Brush.THIN_STROKE * 0.7 );
 				g.drawCircle( c.x, c.y, rad * 0.22 );
 				g.endFill();
+				HDView.bevel( [for (v in p) v], HDView.STONE, 0.5, 1.2 );
+				HDView.dome( c.x, c.y, rad * 0.24, HDView.STONE, 1.5, 4 );
 			} else {
 				var h = Math.abs( Math.sin( c.x * 12.9898 + c.y * 78.233 ) * 43758.5453 ) % 1.0;
 				var col = awnings[Std.int( h * awnings.length )];
@@ -1881,6 +1965,7 @@ class CityMap extends Sprite {
 					}
 					g.lineStyle();
 				}
+				HDView.bevel( [for (v in p) v], HDView.PLAIN, 1.8, 2.8 );	// stretched cloth, not tiles
 			}
 		}
 	}
@@ -1901,6 +1986,7 @@ class CityMap extends Sprite {
 				var a = sp[i], b = sp[(i + 1) % nv];
 				var m = new Point( (a.x + b.x) / 2 - c.x, (a.y + b.y) / 2 - c.y );
 				var lit = m.x * sun.x + m.y * sun.y > 0;
+				HDView.slope( a, b, c, c, HDView.SLATE, 12, 24, HDView.fall( a, b, c ) );
 				brush.noStroke( g );
 				g.beginFill( lit ? blendColor( 0x6f7a84, 0xffffff, 0.35 ) : blendColor( 0x6f7a84, palette.dark, 0.35 ), 1.0 );
 				g.moveToPoint( a ); g.lineToPoint( b ); g.lineToPoint( c ); g.lineToPoint( a );
@@ -1948,13 +2034,16 @@ class CityMap extends Sprite {
 			brush.setColor( g, blendColor( palette.medium, 0x5c5750, 0.45 ), palette.dark, Brush.THIN_STROKE );
 			var c = p.add( u.scale( rk.d ) ).add( n.scale( rk.s ) );
 			var k = 7;
+			var rock:Array<Point> = [];
 			for (i in 0...k + 1) {
 				var ang = i / k * Math.PI * 2 + rk.d;
 				var rr = rk.r * (0.82 + ((i * 37 + Std.int( rk.d * 10 )) % 5) * 0.06);
+				rock.push( new Point( c.x + Math.cos( ang ) * rr, c.y + Math.sin( ang ) * rr ) );
 				if (i == 0) g.moveTo( c.x + Math.cos( ang ) * rr, c.y + Math.sin( ang ) * rr )
 				else g.lineTo( c.x + Math.cos( ang ) * rr, c.y + Math.sin( ang ) * rr );
 			}
 			g.endFill();
+			HDView.bevel( rock, HDView.STONE, 0.3, 1.6 );
 		}
 
 		// keeper's cottage, on the landward side
@@ -1977,6 +2066,7 @@ class CityMap extends Sprite {
 		g.beginFill( palette.medium );
 		oct( p, 2.0 );
 		g.endFill();
+		HDView.disc( p.x, p.y, 2.0, HDView.STONE, 14 );
 		// merlons round the parapet
 		brush.setColor( g, blendColor( palette.medium, 0xffffff, 0.25 ), palette.dark, Brush.THIN_STROKE );
 		for (i in 0...8) {
@@ -1986,6 +2076,7 @@ class CityMap extends Sprite {
 			mer.rotate( ang );
 			mer.offset( c );
 			g.drawPolygon( mer );
+			HDView.poly( [for (v in mer) v], HDView.STONE, 15.5 );
 		}
 		g.endFill();
 		// flat stone roof inside the parapet
@@ -1993,6 +2084,8 @@ class CityMap extends Sprite {
 		g.beginFill( blendColor( palette.medium, 0x3e3a36, 0.35 ) );
 		oct( p, 1.25 );
 		g.endFill();
+		HDView.disc( p.x, p.y, 1.25, HDView.STONE, 13 );
+		HDView.dome( p.x, p.y, 0.7, HDView.PLAIN, 13.5, 15 );
 
 		// the fire: a soft glow, the iron basket, and the flames
 		brush.noStroke( g );
@@ -2034,6 +2127,7 @@ class CityMap extends Sprite {
 			g.beginFill( 0x948a76, 1.0 );
 			g.drawPolygon( p );
 			g.endFill();
+			HDView.poly( [for (v in p) v], HDView.DIRT, 0.1 );
 			g.beginFill( 0x2e2620, 0.30 );
 			for (k in 0...3) {
 				var v = p[k % n];
@@ -2046,6 +2140,7 @@ class CityMap extends Sprite {
 			for (k in 0...2) {
 				var v0 = p[k % n], v1 = p[(k + 2) % n];
 				var t = 0.2 + hsh( v0.x + k, v1.y ) * 0.25;
+				HDView.line( [GeomUtils.interpolate( v0, v1, t ), GeomUtils.interpolate( v0, v1, 1 - t )], 0.16, HDView.TIMBER, 0.5 );
 				g.moveToPoint( GeomUtils.interpolate( v0, v1, t ) );
 				g.lineToPoint( GeomUtils.interpolate( v0, v1, 1 - t ) );
 			}
@@ -2063,6 +2158,7 @@ class CityMap extends Sprite {
 			}
 			g.lineStyle( Brush.NORMAL_STROKE * 1.9, palette.dark, 1.0, false, null, CapsStyle.SQUARE, JointStyle.MITER );
 			for (st in stubs) { g.moveToPoint( st.a ); g.lineToPoint( st.b ); }
+			for (st in stubs) HDView.line( [st.a, st.b], Brush.NORMAL_STROKE * 1.9, HDView.STONE, 2.4 );
 			g.lineStyle( Brush.NORMAL_STROKE * 0.9, 0xd6ccb8, 1.0, false, null, CapsStyle.SQUARE, JointStyle.MITER );
 			for (st in stubs) { g.moveToPoint( st.a ); g.lineToPoint( st.b ); }
 			g.lineStyle();
@@ -2073,6 +2169,7 @@ class CityMap extends Sprite {
 				var rp = GeomUtils.interpolate( c, v, 0.55 + h1 * 0.6 );
 				g.beginFill( k % 2 == 0 ? 0xc9bfa9 : 0x7a6e60, 1.0 );
 				g.drawCircle( rp.x + (h2 - 0.5) * 0.5, rp.y + (h1 - 0.5) * 0.5, 0.12 + h2 * 0.14 );
+				HDView.dome( rp.x + (h2 - 0.5) * 0.5, rp.y + (h1 - 0.5) * 0.5, 0.12 + h2 * 0.14, HDView.STONE, 0.2, 0.8 );
 				g.endFill();
 			}
 		}
@@ -2150,6 +2247,7 @@ class CityMap extends Sprite {
 			brush.setColor( g, col, palette.dark );
 			g.drawPolygon( shape );
 			g.endFill();
+			HDView.lean( [for (v in shape) v], wa, wb, HDView.roofMaterial( col ), 2, 3.6 );
 			// boards running down the slope, away from the wall
 			var along = wb.subtract( wa );
 			var len = along.length;
@@ -2179,6 +2277,7 @@ class CityMap extends Sprite {
 		case "midden":
 			// a heap of muck and straw by the byre door
 			var mc = ft.shape.centroid;
+			HDView.bevel( [for (v in ft.shape) v], HDView.DIRT, 0.3, 1 );
 			brush.setColor( g, 0x5a4428, palette.dark, Brush.THIN_STROKE * 0.6 );
 			drawSmoothClosedCurve( g, ft.shape, new Point( 0, 0 ) );
 			g.endFill();
@@ -2196,6 +2295,7 @@ class CityMap extends Sprite {
 			g.endFill();
 			brush.setColor( g, 0xa8a294, palette.dark, Brush.THIN_STROKE * 0.8 );
 			g.drawPolygon( ft.shape );
+			HDView.bevel( [for (v in ft.shape) v], HDView.STONE, 0.6, 1.4 );
 			g.endFill();
 			var steps = 5;
 			for (k in 1...steps) {
@@ -2228,6 +2328,7 @@ class CityMap extends Sprite {
 		for (ft in fm.features) switch (ft.kind) {
 			case "chimney":
 				var p = ft.a;
+				HDView.poly( [new Point( p.x - 0.3, p.y - 0.3 ), new Point( p.x + 0.3, p.y - 0.3 ), new Point( p.x + 0.3, p.y + 0.3 ), new Point( p.x - 0.3, p.y + 0.3 )], HDView.STONE, 10 );
 				brush.setShadow( g, 0.25 );
 				g.drawRect( p.x - 0.18, p.y - 0.18, 0.62, 0.62 );
 				g.endFill();
@@ -2253,6 +2354,7 @@ class CityMap extends Sprite {
 				g.endFill();
 				brush.setColor( g, 0x6e5232, palette.dark, Brush.THIN_STROKE * 0.8 );
 				g.drawPolygon( hood );
+				HDView.bevel( [for (v in hood) v], HDView.TIMBER, 8.5, 9.5 );
 				g.endFill();
 				g.lineStyle( Brush.THIN_STROKE * 0.6, palette.dark, 0.8 );
 				g.moveToPoint( ft.a.add( d.scale( -0.32 ) ) ); g.lineToPoint( ft.a.add( d.scale( 0.32 ) ) );
@@ -2266,6 +2368,7 @@ class CityMap extends Sprite {
 				// the stone cap where the four roof faces meet
 				brush.setColor( g, 0x7a756a, palette.dark, Brush.THIN_STROKE * 0.7 );
 				g.drawRect( ft.a.x - 0.16, ft.a.y - 0.16, 0.32, 0.32 );
+				HDView.disc( ft.a.x, ft.a.y, 0.2, HDView.STONE, 9 );
 				g.endFill();
 			case "dormer":
 				// a small gabled window breaking the front slope
@@ -2275,6 +2378,7 @@ class CityMap extends Sprite {
 				g.endFill();
 				brush.setColor( g, blendColor( 0xb0603c, 0xfff5e4, 0.12 ), palette.dark, Brush.THIN_STROKE * 0.8 );
 				g.drawPolygon( sh );
+				HDView.bevel( [for (v in sh) v], HDView.TILE, 6.5, 8 );
 				g.endFill();
 				g.lineStyle( Brush.THIN_STROKE * 0.7, palette.dark, 0.7 );
 				g.moveToPoint( ft.a ); g.lineToPoint( ft.b );
@@ -2311,6 +2415,7 @@ class CityMap extends Sprite {
 					// a stack of split logs, ends showing
 					brush.setColor( g, 0x6e5232, palette.dark, Brush.THIN_STROKE * 0.8 );
 					g.drawPolygon( new Polygon( [at( -s / 2, -0.28 ), at( s / 2, -0.28 ), at( s / 2, 0.28 ), at( -s / 2, 0.28 )] ) );
+					HDView.bevel( [at( -s / 2, -0.28 ), at( s / 2, -0.28 ), at( s / 2, 0.28 ), at( -s / 2, 0.28 )], HDView.TIMBER, 0.5, 1 );
 					g.endFill();
 					var nl = Std.int( s / 0.19 );
 					for (i in 0...nl) for (row in 0...2) {
@@ -2324,6 +2429,7 @@ class CityMap extends Sprite {
 						var bp = at( (k - 1) * 0.36, k == 1 ? 0.18 : -0.05 );
 						brush.setColor( g, 0x8a5e34, palette.dark, Brush.THIN_STROKE * 0.7 );
 						g.drawCircle( bp.x, bp.y, 0.17 );
+						HDView.dome( bp.x, bp.y, 0.17, HDView.TIMBER, 0.7, 1.1 );
 						g.endFill();
 						g.lineStyle( Brush.THIN_STROKE * 0.5, 0x3a2a1a, 0.9 );
 						g.drawCircle( bp.x, bp.y, 0.1 );
@@ -2332,6 +2438,7 @@ class CityMap extends Sprite {
 				case "haystack":
 					brush.setColor( g, 0xd8b85a, 0x7a6230, Brush.THIN_STROKE * 0.8 );
 					g.drawCircle( c.x, c.y, s * 0.62 );
+					HDView.dome( c.x, c.y, s * 0.62, HDView.THATCH, 0.3, 2.4 );
 					g.endFill();
 					// straw swirling up to the top
 					g.lineStyle( Brush.THIN_STROKE * 0.5, 0xa8883a, 0.85 );
@@ -2349,6 +2456,7 @@ class CityMap extends Sprite {
 				case "cart":
 					brush.setColor( g, 0x8a6440, palette.dark, Brush.THIN_STROKE * 0.8 );
 					g.drawPolygon( new Polygon( [at( -0.45, -0.28 ), at( 0.35, -0.28 ), at( 0.35, 0.28 ), at( -0.45, 0.28 )] ) );
+					HDView.bevel( [at( -0.45, -0.28 ), at( 0.35, -0.28 ), at( 0.35, 0.28 ), at( -0.45, 0.28 )], HDView.TIMBER, 0.6, 1 );
 					g.endFill();
 					g.lineStyle( Brush.THIN_STROKE * 0.45, 0x4a3420, 0.8 );
 					for (k in 1...4) { g.moveToPoint( at( -0.45 + k * 0.2, -0.28 ) ); g.lineToPoint( at( -0.45 + k * 0.2, 0.28 ) ); }
@@ -2369,6 +2477,9 @@ class CityMap extends Sprite {
 					g.endFill();
 					brush.noStroke( g );
 					g.beginFill( 0x2c4a5c, 1.0 );
+					HDView.disc( c.x, c.y, 0.48, HDView.STONE, 1.1 );
+					HDView.disc( c.x, c.y, 0.27, HDView.PLAIN, 0.1 );
+					HDView.line( [at( -0.6, 0 ), at( 0.6, 0 )], 0.14, HDView.TIMBER, 2 );
 					g.drawCircle( c.x, c.y, 0.27 );
 					g.endFill();
 					// the windlass beam over it
@@ -2379,6 +2490,7 @@ class CityMap extends Sprite {
 					for (k in 0...2) {
 						var cp = at( k * 0.42 - 0.2, k * 0.12 );
 						var sz = 0.34 - k * 0.06;
+						HDView.poly( [cp.add( u.scale( -sz / 2 ) ).add( n.scale( -sz / 2 ) ), cp.add( u.scale( sz / 2 ) ).add( n.scale( -sz / 2 ) ), cp.add( u.scale( sz / 2 ) ).add( n.scale( sz / 2 ) ), cp.add( u.scale( -sz / 2 ) ).add( n.scale( sz / 2 ) )], HDView.TIMBER, 0.9 );
 						brush.setColor( g, 0xb08a58, palette.dark, Brush.THIN_STROKE * 0.6 );
 						g.drawPolygon( new Polygon( [cp.add( u.scale( -sz / 2 ) ).add( n.scale( -sz / 2 ) ), cp.add( u.scale( sz / 2 ) ).add( n.scale( -sz / 2 ) ),
 							cp.add( u.scale( sz / 2 ) ).add( n.scale( sz / 2 ) ), cp.add( u.scale( -sz / 2 ) ).add( n.scale( sz / 2 ) )] ) );
@@ -2443,11 +2555,16 @@ class CityMap extends Sprite {
 			if (b.courtyard != null)
 				g.drawPolygon( b.courtyard );
 			g.endFill();
+			var roof = b.material == "thatch" ? HDView.THATCH : HDView.roofMaterial( bFill );
+			var eaves = 3.0 * (b.heightTier + 1);
+			HDView.poly( [for (v in b.shape) v], roof, eaves );	// flat unless ridges give slopes below
+
+			if (b.courtyard != null) HDView.cloister( [for (v in b.shape) v], [for (v in b.courtyard) v], roof, eaves );
 
 			// Directional 2-facet roof shading from ridges/centroid to each edge
 			if (b.courtyard == null && b.ridges != null && b.ridges.length > 0) {
-				var litFill = blendColor( bFill, 0xfff5e4, 0.22 );
-				var darkFill = blendColor( bFill, palette.dark, 0.22 );
+				var litFill = HDView.on ? bFill : blendColor( bFill, 0xfff5e4, 0.22 );
+				var darkFill = HDView.on ? bFill : blendColor( bFill, palette.dark, 0.22 );
 				var poly = b.shape;
 				var nVerts = poly.length;
 
@@ -2496,6 +2613,7 @@ class CityMap extends Sprite {
 					if (rA != rB) g.lineTo( rA.x, rA.y );
 					g.lineTo( v0.x, v0.y );
 					g.endFill();
+					HDView.slope( v0, v1, rA, rB, roof, eaves, eaves + 2.6, HDView.fall( v0, v1, new Point( cx, cy ) ) );
 
 					if (b.material != null)
 						drawRoofCovering( g, b.material, v0, v1, rA, rB, new Point( emx, emy ), dot > 0,

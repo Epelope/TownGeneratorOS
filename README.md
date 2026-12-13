@@ -9,6 +9,22 @@ It began as a fork of Watabou's
 [Medieval Fantasy City Generator](https://github.com/watabou/TownGeneratorOS) (Haxe/OpenFL, GPL-3.0)
 and has been extended a long way past it.
 
+## New: realistic lighting (David, look here)
+
+![The same town before and with realistic lighting](docs/realistic.jpg)
+
+![Close up, with realistic lighting](docs/realistic-close.jpg)
+
+The map can now be drawn with photo textures, one sun with real shadows, depth on houses, boats, wells
+and walls, and lit water. It is the same town and the same drawing, done by the generator itself.
+
+**Turn it on:** tick **Realistic** in City Options, or add `&hd=1` to the address.
+
+- It follows zoom and pan, and works with New Seed and the other options.
+- Loading takes about 2 to 7 seconds longer with it on (bigger towns take longer).
+- Needs a browser with WebGL2. The textures (about 10 MB, [Poly Haven](https://polyhaven.com), CC0)
+  are fetched only when it is switched on.
+
 ## New for the game: town data and terrain (David, start here)
 
 The exporter can now write a **blueprint manifest**: every building, road, wall, tree and prop with its
