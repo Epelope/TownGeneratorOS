@@ -117,3 +117,45 @@ dormer, gable stacks).
 Farm exports carry the farmhouse `houseType` and roof `material` on its building, and
 `lean_to`, `farmhouse_<feature>` (porch, stair, dormer, midden, door, chimney, louvre, finial)
 and `farm_prop` (woodpile, barrels, haystack, cart, well, crates) details.
+
+## Blueprint manifest (for game engines)
+
+```
+node tools/export/towngen-export.js --size 16 --seed 1037 --blueprint manifest.json
+```
+
+Add `--out town.json` to get the GeoJSON too. In a jobs file, use a `blueprint` field.
+
+One list, `objects`, holds everything in the town. Units are metres; axes are x east, y up, z south.
+
+| Field | What it is |
+|---|---|
+| `id`, `category`, `kind` | Stable for the same settings and generator version |
+| `pos` | [x, y, z] at the base; y is the ground elevation |
+| `size` | [long side, height, short side] |
+| `yaw` | Degrees about y, counterclockwise from east, along the long side |
+| `footprint`, `holes` | Ground outline as [x, z] points (polygon objects) |
+| `path`, `width` | Centre line as [x, y, z] points (roads, walls, bridges, rivers) |
+| `walk` | `street`, `plaza`, `bridge`, `yard` or `none` |
+
+The manifest comes out on flat ground; add terrain with the step below. Building, wall and tower heights in metres are estimates from the
+generator's height tiers, set in `Blueprint.hx`. Small painted details have a height of `null`.
+
+## Terrain (real ground from the Noteborn map)
+
+```
+python -I tools/export/terrain.py manifest.json --place S0136
+blender -b -P tools/export/preview.py -- manifest.json
+```
+
+`terrain.py` takes the map's elevation around a place (`--place` id, or `--at x,y` in game km), shrunk
+1:10 across and up, and shapes it to the town: the town moves to the gentlest ground within 800 m
+(`--exact` to stop that), buildings get level pads with a stone base (`foundation`, metres) where
+neighbours sit lower, squares are flat, streets are held to a 10% grade, rivers run downhill and a
+coastal town gets one flat sea. It writes `height.png` (16-bit; see `terrain` in the manifest for its
+scale), sets every object's ground height, and stores an `audit`. It needs numpy, scipy and Pillow,
+and reads the map from `NOTEBORN_MAP` (default `~/noteborn-map-data`).
+
+`preview.py` renders `aerial.png` and `ground.png` for judging the layout; it is not final art.
+
+Not handled yet: the town's sea and river don't follow the map's own coastline and rivers.

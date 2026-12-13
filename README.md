@@ -9,6 +9,24 @@ It began as a fork of Watabou's
 [Medieval Fantasy City Generator](https://github.com/watabou/TownGeneratorOS) (Haxe/OpenFL, GPL-3.0)
 and has been extended a long way past it.
 
+## New for the game: town data and terrain (David, start here)
+
+The exporter can now write a **blueprint manifest**: every building, road, wall, tree and prop with its
+position, size, rotation and height in metres, ready to place in an engine.
+
+```
+haxe tools/export/build.hxml
+node tools/export/towngen-export.js --size 16 --seed 1037 --blueprint manifest.json
+```
+
+Field by field: [Blueprint manifest](tools/export/README.md#blueprint-manifest-for-game-engines).
+
+A second step can fit the town to real terrain from the Noteborn map
+([Terrain](tools/export/README.md#terrain-real-ground-from-the-noteborn-map)). It needs the map data,
+which is not in this repository, and it shapes the ground to suit the town. It does **not** yet fit a
+town onto terrain that must stay unchanged, or make ground textures, and the town's coast and river do
+not follow the map's.
+
 ## Run it
 
 You need [Haxe 4.3](https://haxe.org/download/) (built and tested with 4.3.7). Then, once:

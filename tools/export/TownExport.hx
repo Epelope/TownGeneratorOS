@@ -31,6 +31,7 @@ import com.watabou.towngenerator.wards.*;
  *   node towngen-export.js --size 16 --seed 1037 --citadel 0 --plaza 1 --walls 1 --inner_wall 0 \
  *        --coast 0 --river 1 --out town.json
  *   node towngen-export.js --jobs jobs.json      (array of {out, size, seed, citadel, ...})
+ *   node towngen-export.js --size 16 --seed 1037 --blueprint manifest.json   (see Blueprint.hx)
  */
 class TownExport {
 
@@ -89,7 +90,9 @@ class TownExport {
 			var out:String = Reflect.field( job, "out" );
 			try {
 				var json = exportTown( job );
-				if (out == null || out == "" || out == "-")
+				if ((out == null || out == "") && Reflect.field( job, "blueprint" ) != null)
+					js.Syntax.code("console.error('exported ' + {0})", Reflect.field( job, "blueprint" ));
+				else if (out == null || out == "" || out == "-")
 					js.Syntax.code("process.stdout.write({0} + '\\n')", json);
 				else {
 					writeFile( out, json );
@@ -623,6 +626,9 @@ class TownExport {
 		feats.push( collection( "ships", ships ) );
 		feats.push( collection( "lighthouses", model.lighthouse != null ? [{type: "Point", coordinates: xy( model.lighthouse )}] : [] ) );
 		feats.push( collection( "waterGates", waterGates ) );
+
+		var blueprint:String = Reflect.field( job, "blueprint" );
+		if (blueprint != null) writeFile( blueprint, Blueprint.build( feats ) );
 
 		return haxe.Json.stringify( { type: "FeatureCollection", features: feats } );
 	}
